@@ -191,3 +191,26 @@ bool export_bmp(App *a, char *name_out, int name_len)
     if (ok && name_out) snprintf(name_out, name_len, "picture_%03d.bmp", num);
     return ok;
 }
+
+// tiny settings file (handedness)
+void settings_save(App *a)
+{
+    char p[192];
+    snprintf(p, sizeof p, "%s/settings.dat", a->base_path);
+    FILE *f = fopen(p, "wb");
+    if (!f) return;
+    uint8_t b[4] = {'D', 'S', 1, a->lefty ? 1 : 0};
+    fwrite(b, 1, 4, f);
+    fclose(f);
+}
+
+void settings_load(App *a)
+{
+    char p[192];
+    snprintf(p, sizeof p, "%s/settings.dat", a->base_path);
+    FILE *f = fopen(p, "rb");
+    if (!f) return;
+    uint8_t b[4] = {0};
+    if (fread(b, 1, 4, f) == 4 && b[0] == 'D' && b[1] == 'S') a->lefty = b[3] != 0;
+    fclose(f);
+}

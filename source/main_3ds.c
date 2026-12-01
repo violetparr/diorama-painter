@@ -51,6 +51,8 @@ static uint32_t map_keys(u32 k)
     if (k & KEY_CSTICK_RIGHT) r |= K_CRIGHT;
     if (k & KEY_CPAD_LEFT) r |= K_PLEFT;
     if (k & KEY_CPAD_RIGHT) r |= K_PRIGHT;
+    if (k & KEY_CPAD_UP) r |= K_PUP;
+    if (k & KEY_CPAD_DOWN) r |= K_PDOWN;
     return r;
 }
 
@@ -102,6 +104,10 @@ int main(int argc, char **argv)
         hidCircleRead(&cp);
         in.cpx = cp.dx;
         in.cpy = cp.dy;
+        circlePosition cs;
+        hidCstickRead(&cs);
+        in.csx = cs.dx;
+        in.csy = cs.dy;
 
         app_update(&app, &in);
         if (app.quit) break;

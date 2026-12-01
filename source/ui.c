@@ -118,6 +118,16 @@ static void label(Ctx *c, int x, int y, const char *s, uint32_t col)
     if (c->mode == MODE_DRAW) d_text(c->buf, CW, CH, x, y, s, col);
 }
 
+// Which button does which job. Right-handed: shoulder L = menu, R = undo, jobs on the D-pad.
+// Left-handed: everything mirrors onto R and the face buttons.
+typedef struct { uint32_t menu, undo, pan, pick, size, redo; const char *n_menu, *n_undo, *n_pan, *n_pick, *n_size, *n_redo; } KeyMap;
+
+static KeyMap keymap(const App *a)
+{
+    if (a->lefty) return (KeyMap){K_R, K_L, K_X, K_A, K_B, K_Y, "R", "L", "X", "A", "B", "Y"};
+    return (KeyMap){K_L, K_R, K_UP, K_LEFT, K_DOWN, K_RIGHT, "L", "R", "UP", "LEFT", "DOWN", "RIGHT"};
+}
+
 // ------------------------------------------------------------ tabs
 
 static void tab_brush(Ctx *c)
@@ -258,8 +268,8 @@ static void tab_colour(Ctx *c)
         rgb_to_hsv(a->color, &a->hue, &a->sat, &a->val);
     }
     if (button(c, 211, 180, y + 10, 134, 34, "MAIN -> 2ND", false)) a->color2 = a->color;
-    label(c, 116, y + 50, "TIP: HOLD Y + TOUCH CANVAS", C_DIM);
-    label(c, 116, y + 62, "TO PICK A COLOUR", C_DIM);
+    label(c, 116, y + 50, a->lefty ? "TIP: HOLD A + TOUCH CANVAS" : "TIP: HOLD LEFT (OR Y) +", C_DIM);
+    label(c, 116, y + 62, a->lefty ? "TO PICK A COLOUR" : "TOUCH CANVAS TO PICK", C_DIM);
 }
 
 static void layer_thumb(App *a, uint32_t *buf, int x, int y, int li)
@@ -477,21 +487,23 @@ static void tab_file(Ctx *c)
         a->solo = !a->solo;
         canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
     }
+    if (button(c, 524, 4, 140, 154, 24, a->lefty ? "LEFT-HANDED: ON" : "LEFT-HANDED: OFF", a->lefty)) {
+        a->lefty = !a->lefty;
+        settings_save(a);
+        app_toast(a, a->lefty ? "Left-handed controls" : "Right-handed controls");
+    }
 
-    static const char *help[] = {
-        "TOUCH          DRAW",
-        "Y + TOUCH      PICK COLOUR",
-        "L / R          UNDO / REDO",
-        "D-PAD UP/DOWN  CHANGE LAYER",
-        "D-PAD RIGHT    ZOOM (DRAG TO MOVE)",
-        "D-PAD LEFT / X MENU",
-        "CIRCLE PAD L/R BRUSH SIZE",
-        "  (ZOOMED IN:  MOVE AROUND)",
-        "A PLAY/PAUSE   START SAVE + QUIT",
-    };
-    for (int i = 0; i < 9; i++) label(c, 8, 141 + i * 10, help[i], i & 1 ? C_DIM : 0xC9C4D6U);
-    label(c, 272, 230, "V" APP_VERSION, 0x5A556BU);
-    if (c->mode == MODE_DRAW) d_text(c->buf, CW, CH, 248, 140, "*=IN USE", 0x5A556BU);
+    KeyMap k = keymap(a);
+    char h[6][56];
+    snprintf(h[0], sizeof h[0], "%s: MENU (TAP OR HOLD)  %s: UNDO  %s: REDO", k.n_menu, k.n_undo, k.n_redo);
+    snprintf(h[1], sizeof h[1], "CIRCLE PAD < >  LAYER     ^ ~  ZOOM");
+    snprintf(h[2], sizeof h[2], "HOLD %s + DRAG   MOVE THE CANVAS", k.n_pan);
+    snprintf(h[3], sizeof h[3], "HOLD %s + DRAG   BRUSH SIZE", k.n_size);
+    snprintf(h[4], sizeof h[4], "HOLD %s%s + TOUCH  PICK A COLOUR", k.n_pick, a->lefty ? "" : " OR Y");
+    snprintf(h[5], sizeof h[5], "SELECT: MOTION ON/OFF   START: SAVE + QUIT");
+    for (int i = 0; i < 6; i++) label(c, 6, 172 + i * 10, h[i], i & 1 ? C_DIM : 0xC9C4D6U);
+    label(c, 166, 149, "V" APP_VERSION, 0x5A556BU);
+    if (c->mode == MODE_DRAW) d_text(c->buf, CW, CH, 248, 149, "*=IN USE", 0x5A556BU);
 }
 
 static void layout(Ctx *c)
@@ -510,13 +522,11 @@ static void layout(Ctx *c)
     }
 }
 
-// ------------------------------------------------------------ zoom
+// ------------------------------------------------------------ controls (Colors!-style)
 
 #define ZOOM_MAX 8.0f
-#define ZS_X 292          // zoom slider panel (right edge of the touch screen)
-#define ZS_W 26
-#define ZS_Y0 34          // track top    (= max zoom)
-#define ZS_Y1 206         // track bottom (= 1x)
+static const float zoom_steps[] = {1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f};
+#define NZOOM ((int)(sizeof zoom_steps / sizeof zoom_steps[0]))
 
 static void view_clamp(App *a)
 {
@@ -529,7 +539,6 @@ static void view_clamp(App *a)
 static void zoom_set(App *a, float z)
 {
     z = clampf(z, 1.0f, ZOOM_MAX);
-    if (z < 1.04f) z = 1.0f;
     float mx = a->vx + CW / (2 * a->zoom), my = a->vy + CH / (2 * a->zoom);
     a->zoom = z;
     a->vx = mx - CW / (2 * z);
@@ -537,35 +546,40 @@ static void zoom_set(App *a, float z)
     view_clamp(a);
 }
 
+static void zoom_step(App *a, int dir)
+{
+    int i = 0;
+    while (i < NZOOM - 1 && zoom_steps[i] < a->zoom - 0.01f) i++;   // current (or next larger) step
+    if (dir > 0) i = zoom_steps[i] > a->zoom + 0.01f ? i : i + 1;
+    else i = i - 1;
+    i = clampi(i, 0, NZOOM - 1);
+    zoom_set(a, zoom_steps[i]);
+    char s[24];
+    snprintf(s, sizeof s, i == 0 ? "Zoom 1X (whole picture)" : "Zoom %.1fX", zoom_steps[i]);
+    app_toast(a, s);
+}
+
 void ui_draw_canvas_overlay(App *a, uint32_t *out)
 {
-    char s[16];
-    if (!a->zoom_mode) {
-        if (a->zoom > 1.001f) {
-            snprintf(s, sizeof s, "%.1fX", a->zoom);
-            d_blend_rect(out, CW, CH, 0, CH - 13, d_text_w(s) + 8, 13, C_BG, 170);
-            d_text(out, CW, CH, 4, CH - 10, s, C_TEXT);
-        }
-        return;
+    char s[48];
+    KeyMap k = keymap(a);
+    if (a->zoom > 1.001f) {
+        snprintf(s, sizeof s, "%.1fX", a->zoom);
+        d_blend_rect(out, CW, CH, 0, CH - 13, d_text_w(s) + 8, 13, C_BG, 170);
+        d_text(out, CW, CH, 4, CH - 10, s, C_TEXT);
     }
-    // hint bar
-    d_blend_rect(out, CW, CH, 0, 0, ZS_X - 4, 13, C_BG, 190);
-    d_text(out, CW, CH, 4, 3, "ZOOM: DRAG TO MOVE  -  RIGHT: PAINT", C_ACCENT);
-    // slider panel
-    d_blend_rect(out, CW, CH, ZS_X, 14, ZS_W, 212, C_BG, 200);
-    d_text(out, CW, CH, ZS_X + 7, 20, "8X", C_DIM);
-    d_text(out, CW, CH, ZS_X + 7, 212, "1X", C_DIM);
-    int tx = ZS_X + ZS_W / 2 - 1;
-    d_rect(out, CW, CH, tx, ZS_Y0, 3, ZS_Y1 - ZS_Y0, 0x55506AU);
-    float t = logf(a->zoom) / logf(ZOOM_MAX);
-    int ky = ZS_Y1 - (int)(t * (ZS_Y1 - ZS_Y0));
-    d_rect(out, CW, CH, tx, ky, 3, ZS_Y1 - ky, C_ACCENT);
-    d_rect(out, CW, CH, ZS_X + 3, ky - 4, ZS_W - 6, 9, a->zgrab == 1 ? 0xFFFFFFU : C_TEXT);
-    snprintf(s, sizeof s, "%.1fX", a->zoom);
-    int lw = d_text_w(s) + 6;
-    int ly = clampi(ky - 6, 16, CH - 14);
-    d_blend_rect(out, CW, CH, ZS_X - lw - 2, ly, lw, 12, C_BG, 220);
-    d_text(out, CW, CH, ZS_X - lw + 1, ly + 3, s, C_TEXT);
+    if (a->prev_held & k.pan) {
+        snprintf(s, sizeof s, a->zoom > 1.001f ? "MOVE: DRAG THE CANVAS" : "ZOOM IN FIRST (CIRCLE PAD ^)");
+        d_blend_rect(out, CW, CH, 0, 0, d_text_w(s) + 8, 13, C_BG, 200);
+        d_text(out, CW, CH, 4, 3, s, C_ACCENT);
+    } else if (a->prev_held & k.size) {
+        snprintf(s, sizeof s, "SIZE %d: DRAG UP / DOWN", a->bs.size[a->tool]);
+        d_blend_rect(out, CW, CH, 0, 0, d_text_w(s) + 8, 13, C_BG, 200);
+        d_text(out, CW, CH, 4, 3, s, C_ACCENT);
+        int r = (int)(a->bs.size[a->tool] * 0.5f * a->zoom + 0.5f);
+        d_circle(out, CW, CH, CW / 2, CH / 2, r < 1 ? 1 : r, 0x000000, false);
+        d_circle(out, CW, CH, CW / 2, CH / 2, r + 1, 0xFFFFFF, false);
+    }
 }
 
 // ------------------------------------------------------------ input
@@ -576,69 +590,68 @@ static void pick_colour(App *a, int x, int y)
     rgb_to_hsv(a->color, &a->hue, &a->sat, &a->val);
 }
 
+static void menu_set(App *a, bool on)
+{
+    if (a->stroking) stroke_end(a);
+    a->menu = on;
+    a->active_widget = -1;
+    a->zgrab = 0;
+    canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
+}
+
 void ui_update(App *a, const Input *in)
 {
     bool pressed = in->touch && !a->touch_prev;
     bool released = !in->touch && a->touch_prev;
     a->touch_prev = in->touch;
+    uint32_t let_go = a->prev_held & ~in->held;
+    a->prev_held = in->held;
+    KeyMap k = keymap(a);
 
-    // menu: D-pad left or X
-    if (in->down & (K_LEFT | K_X)) {
-        if (a->stroking) stroke_end(a);
-        a->menu = !a->menu;
-        a->active_widget = -1;
-        a->zgrab = 0;
-        canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
+    // menu: tap L to open / close it; or hold L, pick things, and let go to close
+    if (in->down & k.menu) {
+        if (a->menu) { menu_set(a, false); a->menu_by_press = false; }
+        else { menu_set(a, true); a->menu_by_press = true; a->menu_press_ms = a->now_ms; }
     }
-    if ((in->down & K_B) && a->menu) { a->menu = false; canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1); }
-    else if ((in->down & K_B) && a->zoom_mode) a->zoom_mode = false;
-    // zoom mode: D-pad right
-    if ((in->down & K_RIGHT) && !a->menu) {
-        if (a->stroking) stroke_end(a);
-        a->zoom_mode = !a->zoom_mode;
-        a->zgrab = 0;
-        app_toast(a, a->zoom_mode ? "Zoom: drag to move, RIGHT to paint" : "Painting");
+    if ((let_go & k.menu) && a->menu_by_press) {
+        if (a->menu && a->now_ms - a->menu_press_ms > 450) menu_set(a, false);
+        a->menu_by_press = false;
     }
-    if (in->down & K_L) undo_do(a);
-    if (in->down & K_R) redo_do(a);
-    if (in->down & K_A) { a->playing = !a->playing; app_toast(a, a->playing ? "Motion on" : "Motion paused"); }
-    if ((in->down & K_SELECT)) {
-        a->solo = !a->solo;
-        canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
-        app_toast(a, a->solo ? "Solo layer" : "All layers");
+    if (!a->lefty && (in->down & K_X)) menu_set(a, !a->menu);
+    if ((in->down & K_B) && a->menu) menu_set(a, false);
+
+    if (!a->menu || !(in->down & K_B)) {
+        if (in->down & k.undo) undo_do(a);
+        if (!a->menu && (in->down & k.redo)) redo_do(a);
     }
-    // D-pad up/down (or C-stick) = layer
-    if (!a->stroking) {
+    if (in->down & K_SELECT) { a->playing = !a->playing; app_toast(a, a->playing ? "Motion on" : "Motion paused"); }
+
+    // Circle Pad: left/right = layer, up/down = zoom (like Colors! 3D)
+    if (!a->stroking && !a->zgrab) {
         int dl = 0;
-        if (in->repeat & (K_UP | K_CUP)) dl = 1;
-        if (in->repeat & (K_DOWN | K_CDOWN)) dl = -1;
+        if (in->repeat & K_PRIGHT) dl = 1;
+        if (in->repeat & K_PLEFT) dl = -1;
         if (dl) {
             a->cur = clampi(a->cur + dl, 0, a->nlayers - 1);
-            char s[32]; snprintf(s, sizeof s, "Layer %d", a->cur + 1); app_toast(a, s);
+            char s[32]; snprintf(s, sizeof s, "Layer %d: %s", a->cur + 1, a->layers[a->cur].name); app_toast(a, s);
             canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
         }
+        if (in->repeat & K_PUP) zoom_step(a, +1);
+        if (in->repeat & K_PDOWN) zoom_step(a, -1);
         if (in->down & K_ZL) a->tool = (a->tool + T_COUNT - 1) % T_COUNT;
         if (in->down & K_ZR) a->tool = (a->tool + 1) % T_COUNT;
         if (in->down & (K_ZL | K_ZR)) app_toast(a, tool_names[a->tool]);
     }
-    // brush size: Circle Pad left/right (when not zoomed in) or C-stick left/right
-    uint32_t szkeys = K_CLEFT | K_CRIGHT | (a->zoom > 1.001f ? 0 : (K_PLEFT | K_PRIGHT));
-    if (in->repeat & szkeys) {
-        int *sz = &a->bs.size[a->tool];
-        int step = *sz >= 10 ? 2 : 1;
-        *sz = clampi(*sz + ((in->repeat & (K_CRIGHT | K_PRIGHT) & szkeys) ? step : -step), 1, 40);
-        char s[32]; snprintf(s, sizeof s, "Size %d", *sz); app_toast(a, s);
-    }
-    // circle pad: move around when zoomed in
+    // C-stick (New 3DS): smooth scrolling while zoomed in
     if (a->zoom > 1.001f) {
-        int px = abs(in->cpx) > 20 ? in->cpx : 0, py = abs(in->cpy) > 20 ? in->cpy : 0;
+        int px = abs(in->csx) > 20 ? in->csx : 0, py = abs(in->csy) > 20 ? in->csy : 0;
         if (px || py) {
             a->vx += px / 156.0f * 6.0f / a->zoom;
             a->vy -= py / 156.0f * 6.0f / a->zoom;
             view_clamp(a);
         }
     }
-    a->picking = (in->held & K_Y) != 0;
+    a->picking = (in->held & k.pick) || (!a->lefty && (in->held & K_Y));
 
     if (a->menu) {
         Ctx c = {a, NULL, MODE_HIT, in->tx, in->ty, pressed, in->touch, false};
@@ -656,20 +669,23 @@ void ui_update(App *a, const Input *in)
         if (in->touch) pick_colour(a, (int)cxf, (int)cyf);
         return;
     }
-    if (a->zoom_mode) {
-        if (pressed) {
-            if (in->tx >= ZS_X - 8) a->zgrab = 1;
-            else { a->zgrab = 2; a->zt0x = (float)in->tx; a->zt0y = (float)in->ty; a->zv0x = a->vx; a->zv0y = a->vy; }
+    // hold a button and use the stylus: move the canvas, or size the brush
+    if (pressed && !a->stroking) {
+        if (in->held & k.pan) {
+            a->zgrab = 2; a->zt0x = (float)in->tx; a->zt0y = (float)in->ty; a->zv0x = a->vx; a->zv0y = a->vy;
+        } else if (in->held & k.size) {
+            a->zgrab = 3; a->zt0y = (float)in->ty; a->size0 = a->bs.size[a->tool];
         }
-        if (in->touch && a->zgrab == 1) {
-            float t = clampf((ZS_Y1 - in->ty) / (float)(ZS_Y1 - ZS_Y0), 0, 1);
-            zoom_set(a, expf(t * logf(ZOOM_MAX)));
-        } else if (in->touch && a->zgrab == 2) {
+    }
+    if (a->zgrab) {
+        if (in->touch && a->zgrab == 2) {
             a->vx = a->zv0x - (in->tx - a->zt0x) / a->zoom;
             a->vy = a->zv0y - (in->ty - a->zt0y) / a->zoom;
             view_clamp(a);
+        } else if (in->touch && a->zgrab == 3) {
+            a->bs.size[a->tool] = clampi(a->size0 + (int)((a->zt0y - in->ty) / 4), 1, 40);
         }
-        if (released) a->zgrab = 0;
+        if (!in->touch) a->zgrab = 0;
         return;
     }
     if (pressed) stroke_begin(a, cxf, cyf);

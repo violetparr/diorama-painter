@@ -111,6 +111,7 @@ bool app_init(App *a, const char *base_path)
     a->zoom = 1.0f;
     a->dx0 = 0; a->dy0 = 0; a->dx1 = CW - 1; a->dy1 = CH - 1;
 
+    settings_load(a);
     if (slot_exists(a, 0)) load_drawing(a, 0);   // carry on where you left off
     render_prepare(a);
     return true;

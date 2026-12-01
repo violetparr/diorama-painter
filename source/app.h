@@ -8,7 +8,7 @@
 #include <stdbool.h>
 
 #define APP_TITLE   "Diorama Painter"
-#define APP_VERSION "1.1.0"
+#define APP_VERSION "1.2.0"
 
 #define CW 320          // canvas width  (matches bottom screen, 1:1 with touch)
 #define CH 240          // canvas height
@@ -32,7 +32,7 @@ enum {
     K_LEFT = 1 << 8, K_RIGHT = 1 << 9, K_START = 1 << 10, K_SELECT = 1 << 11,
     K_ZL = 1 << 12, K_ZR = 1 << 13,
     K_CUP = 1 << 14, K_CDOWN = 1 << 15, K_CLEFT = 1 << 16, K_CRIGHT = 1 << 17,   // C-stick (New 3DS)
-    K_PLEFT = 1 << 18, K_PRIGHT = 1 << 19,                                     // Circle Pad pushed left/right
+    K_PLEFT = 1 << 18, K_PRIGHT = 1 << 19, K_PUP = 1 << 20, K_PDOWN = 1 << 21,   // Circle Pad pushed
 };
 
 typedef struct {
@@ -43,6 +43,7 @@ typedef struct {
     int tx, ty;         // touch position (bottom screen pixels)
     double time_ms;     // monotonic clock
     int cpx, cpy;       // circle pad (-156..156, + = right / up)
+    int csx, csy;       // C-stick (New 3DS), same range
 } Input;
 
 // ---- tools --------------------------------------------------------------
@@ -153,9 +154,15 @@ typedef struct App {
 
     // zoom / view (bottom screen shows canvas from (vx,vy) at "zoom" x)
     float zoom, vx, vy;
-    bool zoom_mode;             // D-pad up: zoom slider shown, touch pans
-    int zgrab;                  // 0 none, 1 slider, 2 panning
+    int zgrab;                  // stylus gesture: 0 none, 2 moving the canvas, 3 sizing the brush
     float zt0x, zt0y, zv0x, zv0y;
+    int size0;
+
+    // controls (Colors!-style)
+    bool lefty;                 // left-handed: D-pad jobs move to the face buttons, L/R swap
+    uint32_t prev_held;
+    double menu_press_ms;
+    bool menu_by_press;         // menu opened by this L press (closes on release if held)
 
     // bottom-screen cache
     uint32_t *flat;             // CW*CH composite for bottom screen
@@ -237,6 +244,8 @@ bool save_drawing(App *a, int slot);   // slot 0 = autosave
 bool load_drawing(App *a, int slot);
 bool export_bmp(App *a, char *name_out, int name_len);
 bool slot_exists(App *a, int slot);
+void settings_save(App *a);
+void settings_load(App *a);
 
 // colour helpers
 uint32_t hsv_to_rgb(float h, float s, float v);
