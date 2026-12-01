@@ -1,5 +1,6 @@
 // Painting: brushes, fill, gradient, undo.
 #include "app.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -60,14 +61,28 @@ void layer_recalc_bounds(Layer *l)
     }
 }
 
+int clip_base(App *a, int li)
+{
+    if (li <= 0 || li >= a->nlayers || !a->layers[li].clip) return -1;
+    int b = li - 1;
+    while (b >= 0 && a->layers[b].clip) b--;
+    return b;
+}
+
 uint32_t composite_pixel(App *a, int x, int y)
 {
     x = clampi(x, 0, CW - 1); y = clampi(y, 0, CH - 1);
     uint32_t c = a->paper;
-    for (int i = 0; i < MAX_LAYERS; i++) {
+    for (int i = 0; i < a->nlayers; i++) {
         Layer *l = &a->layers[i];
         if (!l->visible) continue;
         uint32_t s = l->px[y * CW + x];
+        int b = clip_base(a, i);
+        if (b >= 0) {
+            if (!a->layers[b].visible) continue;
+            uint32_t ba = a->layers[b].px[y * CW + x] >> 24;
+            s = px_scale(s, ba + (ba >> 7));
+        }
         if (l->opacity < 100) s = px_scale(s, l->opacity * 256 / 100);
         if (s >> 24) c = px_over(c, s);
     }
@@ -88,7 +103,7 @@ static void buf_put(App *a, uint32_t *p)
     else free(p);
 }
 
-static void stack_push(App *a, UndoEntry *st, int *n, int layer, uint32_t *px)
+static void stack_push(App *a, UndoEntry *st, int *n, int layer, uint32_t *px, const Layer *src)
 {
     if (*n == UNDO_MAX) {              // drop oldest
         buf_put(a, st[0].px);
@@ -97,6 +112,8 @@ static void stack_push(App *a, UndoEntry *st, int *n, int layer, uint32_t *px)
     }
     st[*n].layer = layer;
     st[*n].px = px;
+    st[*n].nemit = src->nemit;
+    memcpy(st[*n].emit, src->emit, sizeof(Emitter) * (size_t)src->nemit);
     (*n)++;
 }
 
@@ -105,7 +122,7 @@ uint32_t *undo_push(App *a, int li)
     uint32_t *copy = buf_get(a);
     if (!copy) return NULL;
     memcpy(copy, a->layers[li].px, NPIX * 4);
-    stack_push(a, a->undo, &a->nundo, li, copy);
+    stack_push(a, a->undo, &a->nundo, li, copy, &a->layers[li]);
     while (a->nredo > 0) buf_put(a, a->redo[--a->nredo].px);
     return copy;
 }
@@ -113,16 +130,25 @@ uint32_t *undo_push(App *a, int li)
 static void swap_in(App *a, UndoEntry *from, int *nfrom, UndoEntry *to, int *nto)
 {
     if (*nfrom == 0) return;
-    UndoEntry e = from[--(*nfrom)];
-    Layer *l = &a->layers[e.layer];
+    UndoEntry *e = &from[*nfrom - 1];
+    if (e->layer >= a->nlayers) { buf_put(a, e->px); (*nfrom)--; return; }
+    Layer *l = &a->layers[e->layer];
     uint32_t *cur = buf_get(a);
-    if (!cur) { from[(*nfrom)++] = e; return; }
+    if (!cur) return;
     memcpy(cur, l->px, NPIX * 4);
-    memcpy(l->px, e.px, NPIX * 4);
-    buf_put(a, e.px);
-    stack_push(a, to, nto, e.layer, cur);
+    memcpy(l->px, e->px, NPIX * 4);
+    int li = e->layer;
+    int ne = e->nemit;
+    Emitter em[MAX_EMIT];
+    memcpy(em, e->emit, sizeof(Emitter) * (size_t)ne);
+    buf_put(a, e->px);
+    (*nfrom)--;
+    stack_push(a, to, nto, li, cur, l);       // save the state we're leaving
+    l->nemit = ne;
+    memcpy(l->emit, em, sizeof(Emitter) * (size_t)ne);
+    fx_clear_layer(a, li);
     layer_recalc_bounds(l);
-    a->cur = e.layer;
+    a->cur = li;
     canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
 }
 
@@ -146,12 +172,90 @@ void undo_clear(App *a)
     while (a->nredo > 0) buf_put(a, a->redo[--a->nredo].px);
 }
 
+void undo_forget(App *a) { undo_clear(a); }
+
 void layer_clear(App *a, int li)
 {
     undo_push(a, li);
     memset(a->layers[li].px, 0, NPIX * 4);
+    a->layers[li].nemit = 0;
+    fx_clear_layer(a, li);
     a->layers[li].ymin = CH; a->layers[li].ymax = -1;
     canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
+}
+
+// Insert a new layer just above the current one (empty, or a copy of it).
+// Layer pixel buffers are swapped, never reallocated.
+bool layer_add(App *a, bool duplicate)
+{
+    if (a->nlayers >= MAX_LAYERS) { app_toast(a, "8 layers is the maximum"); return false; }
+    int at = a->cur + 1;
+    uint32_t *spare = a->layers[a->nlayers].px;
+    for (int i = a->nlayers; i > at; i--) a->layers[i] = a->layers[i - 1];
+    Layer *src = &a->layers[a->cur], *l = &a->layers[at];
+    if (duplicate) {
+        *l = *src;
+        l->px = spare;
+        memcpy(l->px, src->px, NPIX * 4);
+        snprintf(l->name, sizeof l->name, "%.6s+", src->name);
+    } else {
+        l->px = spare;
+        memset(l->px, 0, NPIX * 4);
+        char nm[12];
+        snprintf(nm, sizeof nm, "LAYER %d", at + 1);
+        layer_defaults(l, nm, src->depth - 1 < -10 ? -10 : src->depth - 1);
+    }
+    a->nlayers++;
+    a->cur = at;
+    undo_forget(a);
+    for (int i = 0; i < MAX_PARTICLES; i++) a->parts[i].alive = 0;
+    canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
+    return true;
+}
+
+bool layer_delete(App *a)
+{
+    if (a->nlayers <= 1) { app_toast(a, "Can't delete the last layer"); return false; }
+    int at = a->cur;
+    uint32_t *keep = a->layers[at].px;
+    for (int i = at; i < a->nlayers - 1; i++) a->layers[i] = a->layers[i + 1];
+    a->nlayers--;
+    a->layers[a->nlayers].px = keep;                 // park the buffer in the free slot
+    memset(keep, 0, NPIX * 4);
+    layer_defaults(&a->layers[a->nlayers], "LAYER", 0);
+    if (a->cur >= a->nlayers) a->cur = a->nlayers - 1;
+    if (a->cur == 0) a->layers[0].clip = false;
+    undo_forget(a);
+    for (int i = 0; i < MAX_PARTICLES; i++) a->parts[i].alive = 0;
+    canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
+    return true;
+}
+
+// ---------------------------------------------------------------- effect pens
+
+static void place_emitter(App *a, float x, float y)
+{
+    Layer *l = &a->layers[a->cur];
+    if (x < 0 || y < 0 || x >= CW || y >= CH) return;
+    if (l->nemit >= MAX_EMIT) { app_toast(a, "Effect limit for this layer"); return; }
+    Emitter *e = &l->emit[l->nemit++];
+    e->x = (int16_t)x; e->y = (int16_t)y;
+    e->type = (uint8_t)a->bs.fx_type;
+    e->size = (uint8_t)a->bs.fx_size;
+    e->amount = (uint8_t)a->bs.fx_amount;
+    e->color = a->color;
+    a->fx_last_x = x; a->fx_last_y = y;
+}
+
+static void erase_emitters(App *a, float x, float y, float r)
+{
+    Layer *l = &a->layers[a->cur];
+    int n = 0;
+    for (int i = 0; i < l->nemit; i++) {
+        float dx = l->emit[i].x - x, dy = l->emit[i].y - y;
+        if (dx * dx + dy * dy > (r + 4) * (r + 4)) l->emit[n++] = l->emit[i];
+    }
+    l->nemit = n;
 }
 
 // ---------------------------------------------------------------- dabs
@@ -310,13 +414,13 @@ static void dab_water(App *a, Layer *l, float cx, float cy, float r)
     a->res[3] *= 1.0f - (1.0f - wet) * 0.05f - 0.002f;
 }
 
-// Blend / smudge: classic premultiplied smudge (moves colour AND transparency)
-static void dab_blend(App *a, Layer *l, float cx, float cy, float r)
+// Smudge: classic premultiplied smudge, like a finger in wet paint (moves colour AND transparency)
+static void dab_smudge(App *a, Layer *l, float cx, float cy, float r)
 {
     int x0 = clampi((int)floorf(cx - r), 0, CW - 1), x1 = clampi((int)ceilf(cx + r), 0, CW - 1);
     int y0 = clampi((int)floorf(cy - r), 0, CH - 1), y1 = clampi((int)ceilf(cy + r), 0, CH - 1);
     if (x0 > x1 || y0 > y1) return;
-    float s = a->bs.strength / 100.0f * a->bs.opacity[T_BLEND] / 100.0f;
+    float s = a->bs.strength / 100.0f * a->bs.opacity[T_SMUDGE] / 100.0f;
 
     // sample under brush
     float sr = 0, sg = 0, sb = 0, sa = 0, wsum = 0;
@@ -353,15 +457,109 @@ static void dab_blend(App *a, Layer *l, float cx, float cy, float r)
     canvas_mark_dirty(a, x0, y0, x1, y1);
 }
 
+// Blend: pulls every pixel under the brush toward the brush's average colour,
+// so neighbouring colours mix together without being dragged anywhere.
+static void dab_mix(App *a, Layer *l, float cx, float cy, float r)
+{
+    int x0 = clampi((int)floorf(cx - r), 0, CW - 1), x1 = clampi((int)ceilf(cx + r), 0, CW - 1);
+    int y0 = clampi((int)floorf(cy - r), 0, CH - 1), y1 = clampi((int)ceilf(cy + r), 0, CH - 1);
+    if (x0 > x1 || y0 > y1) return;
+    float s = a->bs.mix / 100.0f * a->bs.opacity[T_BLEND] / 100.0f;
+    float sr = 0, sg = 0, sb = 0, sa = 0, wsum = 0;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+            float f = soft(sqrtf(dx * dx + dy * dy), r);
+            if (f <= 0) continue;
+            float pr, pg, pb, pa;
+            unpack(l->px[y * CW + x], &pr, &pg, &pb, &pa);
+            sr += pr * f; sg += pg * f; sb += pb * f; sa += pa * f; wsum += f;
+        }
+    if (wsum <= 0 || sa <= 0.0001f) return;
+    sr /= wsum; sg /= wsum; sb /= wsum; sa /= wsum;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+            float f = soft(sqrtf(dx * dx + dy * dy), r);
+            if (f <= 0) continue;
+            float t = f * s * 0.35f;
+            int i = y * CW + x;
+            float pr, pg, pb, pa;
+            unpack(l->px[i], &pr, &pg, &pb, &pa);
+            l->px[i] = pack(pr + (sr - pr) * t, pg + (sg - pg) * t, pb + (sb - pb) * t, pa + (sa - pa) * t);
+        }
+    touch_rows(l, y0, y1);
+    canvas_mark_dirty(a, x0, y0, x1, y1);
+}
+
+// Blur: box blur of the pixels under the brush, faded in with a soft edge.
+static uint32_t blur_tmp[64 * 64];
+
+static void dab_blur(App *a, Layer *l, float cx, float cy, float r)
+{
+    int k = 1 + a->bs.blur / 40;                          // kernel radius 1..3
+    int x0 = clampi((int)floorf(cx - r), 0, CW - 1), x1 = clampi((int)ceilf(cx + r), 0, CW - 1);
+    int y0 = clampi((int)floorf(cy - r), 0, CH - 1), y1 = clampi((int)ceilf(cy + r), 0, CH - 1);
+    if (x0 > x1 || y0 > y1) return;
+    // copy the area (plus a border for the kernel) so we read unblurred pixels
+    int bx0 = clampi(x0 - k, 0, CW - 1), bx1 = clampi(x1 + k, 0, CW - 1);
+    int by0 = clampi(y0 - k, 0, CH - 1), by1 = clampi(y1 + k, 0, CH - 1);
+    int bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
+    if (bw > 64 || bh > 64) return;
+    for (int y = 0; y < bh; y++)
+        memcpy(blur_tmp + y * 64, l->px + (by0 + y) * CW + bx0, bw * 4);
+    float s = a->bs.blur / 100.0f * a->bs.opacity[T_BLUR] / 100.0f;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+            float f = soft(sqrtf(dx * dx + dy * dy), r);
+            if (f <= 0) continue;
+            uint32_t sa = 0, sr = 0, sg = 0, sb = 0, n = 0;
+            for (int j = -k; j <= k; j++) {
+                int yy = y + j;
+                if (yy < by0 || yy > by1) continue;
+                const uint32_t *row = blur_tmp + (yy - by0) * 64;
+                for (int q = -k; q <= k; q++) {
+                    int xx = x + q;
+                    if (xx < bx0 || xx > bx1) continue;
+                    uint32_t p = row[xx - bx0];
+                    sa += p >> 24; sr += (p >> 16) & 255; sg += (p >> 8) & 255; sb += p & 255; n++;
+                }
+            }
+            if (!n) continue;
+            uint32_t avg = ((sa / n) << 24) | ((sr / n) << 16) | ((sg / n) << 8) | (sb / n);
+            uint32_t t = (uint32_t)(f * s * 256);
+            if (t > 256) t = 256;
+            int i = y * CW + x;
+            uint32_t p = l->px[i];
+            // lerp per channel (premultiplied stays valid: both ends are valid)
+            uint32_t out = 0;
+            for (int sh = 0; sh < 32; sh += 8) {
+                int c0 = (p >> sh) & 255, c1 = (avg >> sh) & 255;
+                out |= (uint32_t)(c0 + (((c1 - c0) * (int)t) >> 8)) << sh;
+            }
+            // keep colour <= alpha so later blending can never overflow
+            uint32_t al = out >> 24;
+            for (int sh = 0; sh < 24; sh += 8)
+                if (((out >> sh) & 255) > al) out = (out & ~(255u << sh)) | (al << sh);
+            l->px[i] = out;
+        }
+    touch_rows(l, y0, y1);
+    canvas_mark_dirty(a, x0, y0, x1, y1);
+}
+
 static void dab_raw(App *a, float x, float y)
 {
     Layer *l = &a->layers[a->cur];
     float r = a->bs.size[a->tool] * 0.5f;
     switch (a->tool) {
-    case T_PEN: case T_ERASE: dab_mask(a, l, x, y, r); break;
+    case T_PEN: dab_mask(a, l, x, y, r); break;
+    case T_ERASE: dab_mask(a, l, x, y, r); erase_emitters(a, x, y, r); break;
     case T_AIR:   dab_air(a, l, x, y, r < 1 ? 1 : r); break;
     case T_WATER: dab_water(a, l, x, y, r < 1 ? 1 : r); break;
-    case T_BLEND: dab_blend(a, l, x, y, r < 1 ? 1 : r); break;
+    case T_BLEND: dab_mix(a, l, x, y, r < 1 ? 1 : r); break;
+    case T_SMUDGE: dab_smudge(a, l, x, y, r < 1 ? 1 : r); break;
+    case T_BLUR:  dab_blur(a, l, x, y, r < 1 ? 1 : r); break;
     }
 }
 
@@ -480,12 +678,13 @@ void stroke_begin(App *a, float x, float y)
         a->gx0 = x; a->gy0 = y;
         return;
     }
+    if (a->tool == T_FX) { place_emitter(a, x, y); return; }
     memset(a->mask, 0, NPIX);
 
     if (a->tool == T_WATER) {
         a->res[0] = main_r(a); a->res[1] = main_g(a); a->res[2] = main_b(a);
         a->res[3] = 1.0f;
-    } else if (a->tool == T_BLEND) {
+    } else if (a->tool == T_SMUDGE) {
         // load reservoir with what's under the brush right now (premultiplied a,r,g,b)
         int xi = clampi((int)x, 0, CW - 1), yi = clampi((int)y, 0, CH - 1);
         float pr, pg, pb, pa;
@@ -500,6 +699,12 @@ void stroke_move(App *a, float x, float y)
 {
     if (!a->stroking) return;
     if (a->tool == T_GRAD) { gradient_draw(a, x, y); a->lx = x; a->ly = y; return; }
+    if (a->tool == T_FX) {
+        float ex = x - a->fx_last_x, ey = y - a->fx_last_y;
+        float gap = (float)a->bs.size[T_FX];
+        if (ex * ex + ey * ey >= gap * gap) place_emitter(a, x, y);
+        return;
+    }
 
     float dx = x - a->lx, dy = y - a->ly;
     float dist = sqrtf(dx * dx + dy * dy);
@@ -524,6 +729,6 @@ void stroke_end(App *a)
     if (!a->stroking) return;
     a->stroking = false;
     a->base = NULL;   // owned by the undo stack
-    if (a->tool == T_GRAD || a->tool == T_BLEND || a->tool == T_ERASE)
+    if (a->tool == T_GRAD || a->tool == T_BLEND || a->tool == T_SMUDGE || a->tool == T_BLUR || a->tool == T_ERASE)
         layer_recalc_bounds(&a->layers[a->cur]);
 }

@@ -45,6 +45,10 @@ static uint32_t map_keys(u32 k)
     if (k & KEY_SELECT) r |= K_SELECT;
     if (k & KEY_ZL) r |= K_ZL;
     if (k & KEY_ZR) r |= K_ZR;
+    if (k & KEY_CSTICK_UP) r |= K_CUP;
+    if (k & KEY_CSTICK_DOWN) r |= K_CDOWN;
+    if (k & KEY_CSTICK_LEFT) r |= K_CLEFT;
+    if (k & KEY_CSTICK_RIGHT) r |= K_CRIGHT;
     return r;
 }
 
@@ -92,6 +96,10 @@ int main(int argc, char **argv)
         in.tx = tp.px;
         in.ty = tp.py;
         in.time_ms = (double)osGetTime();
+        circlePosition cp;
+        hidCircleRead(&cp);
+        in.cpx = cp.dx;
+        in.cpy = cp.dy;
 
         app_update(&app, &in);
         if (app.quit) break;

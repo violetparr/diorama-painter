@@ -8,7 +8,7 @@
 #include <stdbool.h>
 
 #define APP_TITLE   "Diorama Painter"
-#define APP_VERSION "1.0.0"
+#define APP_VERSION "1.1.0"
 
 #define CW 320          // canvas width  (matches bottom screen, 1:1 with touch)
 #define CH 240          // canvas height
@@ -16,7 +16,9 @@
 #define TOPH 240
 #define WIN_X ((TOPW - CW) / 2)   // canvas window position on top screen
 
-#define MAX_LAYERS 6
+#define MAX_LAYERS 8
+#define MAX_EMIT 48       // effect-pen emitters per layer
+#define MAX_PARTICLES 700
 #define UNDO_MAX 10
 #define SAVE_SLOTS 3
 
@@ -29,6 +31,7 @@ enum {
     K_L = 1 << 4, K_R = 1 << 5, K_UP = 1 << 6, K_DOWN = 1 << 7,
     K_LEFT = 1 << 8, K_RIGHT = 1 << 9, K_START = 1 << 10, K_SELECT = 1 << 11,
     K_ZL = 1 << 12, K_ZR = 1 << 13,
+    K_CUP = 1 << 14, K_CDOWN = 1 << 15, K_CLEFT = 1 << 16, K_CRIGHT = 1 << 17,   // C-stick (New 3DS)
 };
 
 typedef struct {
@@ -38,10 +41,15 @@ typedef struct {
     bool touch;         // stylus on screen
     int tx, ty;         // touch position (bottom screen pixels)
     double time_ms;     // monotonic clock
+    int cpx, cpy;       // circle pad (-156..156, + = right / up)
 } Input;
 
 // ---- tools --------------------------------------------------------------
-enum { T_PEN, T_AIR, T_WATER, T_BLEND, T_ERASE, T_FILL, T_GRAD, T_COUNT };
+enum { T_PEN, T_AIR, T_WATER, T_BLEND, T_SMUDGE, T_BLUR, T_ERASE, T_FILL, T_GRAD, T_FX, T_COUNT };
+
+// effect pens (animated particles) and layer filters
+enum { FX_BUBBLES, FX_RAIN, FX_PETALS, FX_HEARTS, FX_SNOW, FX_SPARKLE, FX_DROPS, FX_COUNT };
+enum { F_SOFTEN, F_GLOW, F_OUTLINE, F_SHADOW, F_HUE, F_LIGHT, F_COLOUR, F_INVERT, F_COUNT };
 
 typedef struct {
     int size[T_COUNT];      // 1..40
@@ -49,7 +57,12 @@ typedef struct {
     int drag;               // watercolour: how much paint it pulls along (0..100)
     int wet;                // watercolour: how long paint lasts (0..100)
     int flow;               // airbrush: build-up speed (1..100)
-    int strength;           // blend: smudge strength (1..100)
+    int strength;           // smudge: how far paint is dragged (1..100)
+    int mix;                // blend: how strongly colours mix (1..100)
+    int blur;               // blur: amount (1..100)
+    int fx_type;            // effect pen: FX_*
+    int fx_amount;          // effect pen: how many particles (1..100)
+    int fx_size;            // effect pen: particle size (1..10)
     int tolerance;          // fill: colour tolerance (0..100)
 } BrushSettings;
 
@@ -68,17 +81,31 @@ typedef struct {
     int wave_speed;     // 1..20     (tenths of a cycle per second)
     int wave_size;      // 1..20     (wibble wavelength)
     int ymin, ymax;     // rows that contain paint (ymin > ymax => empty)
+    bool clip;          // clipped to the shape of the layer below (moves with it too)
+    int nemit;
+    struct Emitter { int16_t x, y; uint8_t type, size, amount; uint32_t color; } emit[MAX_EMIT];
 } Layer;
+
+typedef struct Emitter Emitter;
+
+typedef struct {
+    float x, y, vx, vy, age, life, phase;
+    uint32_t color;
+    uint8_t type, size, layer, alive;
+} Particle;
 
 typedef struct {
     int layer;
     uint32_t *px;
+    int nemit;
+    Emitter emit[MAX_EMIT];
 } UndoEntry;
 
-enum { TAB_BRUSH, TAB_COLOUR, TAB_LAYERS, TAB_MOTION, TAB_FILE, TAB_COUNT };
+enum { TAB_BRUSH, TAB_COLOUR, TAB_LAYERS, TAB_MOTION, TAB_FILTER, TAB_FILE, TAB_COUNT };
 
 typedef struct App {
     Layer layers[MAX_LAYERS];
+    int nlayers;                // layers in use (1..MAX_LAYERS)
     int cur;                    // current layer index (0 = back)
     uint32_t paper;             // background colour 0x00RRGGBB
 
@@ -123,9 +150,24 @@ typedef struct App {
     double confirm_until;
     double now_ms;
 
+    // zoom / view (bottom screen shows canvas from (vx,vy) at "zoom" x)
+    float zoom, vx, vy;
+    bool zoom_mode;             // D-pad up: zoom slider shown, touch pans
+    int zgrab;                  // 0 none, 1 slider, 2 panning
+    float zt0x, zt0y, zv0x, zv0y;
+
     // bottom-screen cache
     uint32_t *flat;             // CW*CH composite for bottom screen
     int dx0, dy0, dx1, dy1;     // dirty rect (inclusive), dx0 > dx1 => clean
+
+    // filters
+    int filter;
+    int fstrength[F_COUNT];
+
+    // particles
+    Particle parts[MAX_PARTICLES];
+    float spawn_acc[MAX_LAYERS][MAX_EMIT];
+    float fx_last_x, fx_last_y;
 
     // per-frame motion offsets
     int16_t rowofs[MAX_LAYERS][CH];
@@ -156,6 +198,20 @@ void redo_do(App *a);
 void undo_clear(App *a);
 void layer_clear(App *a, int li);
 uint32_t composite_pixel(App *a, int x, int y);  // flat colour at canvas point (eyedropper)
+int clip_base(App *a, int li);            // layer a clipped layer is drawn inside, or -1
+void layer_defaults(Layer *l, const char *name, int depth);
+bool layer_add(App *a, bool duplicate);   // new layer above the current one
+bool layer_delete(App *a);
+void undo_forget(App *a);                 // drop history (after layers are reordered)
+
+// fx.c
+void fx_update(App *a, double dt);
+void fx_draw_top(App *a, uint32_t *out, int li, int dx, int bob, bool wrap);
+void fx_draw_bottom(App *a, uint32_t *out);
+void fx_clear_layer(App *a, int li);
+void filter_apply(App *a);
+extern const char *fx_names[FX_COUNT];
+extern const char *filter_names[F_COUNT];
 
 // render.c
 void render_prepare(App *a);
@@ -165,6 +221,7 @@ void render_flat(App *a, uint32_t *out, int x0, int y0, int x1, int y1);
 void ui_update(App *a, const Input *in);
 void ui_draw(App *a, uint32_t *out);
 void ui_draw_top_hud(App *a, uint32_t *out);
+void ui_draw_canvas_overlay(App *a, uint32_t *out);
 
 // draw.c (tiny 2D helpers on 0x00RRGGBB buffers)
 void d_rect(uint32_t *buf, int bw, int bh, int x, int y, int w, int h, uint32_t c);

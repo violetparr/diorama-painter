@@ -70,44 +70,49 @@ void app_render_top(App *a, uint32_t *out, int eye, float slider)
         fill_row(row + WIN_X + CW, TOPW - WIN_X - CW, margin);
     }
 
-    for (int li = 0; li < MAX_LAYERS; li++) {
+    for (int li = 0; li < a->nlayers; li++) {
         Layer *l = &a->layers[li];
-        if (!l->visible || l->opacity <= 0 || l->ymin > l->ymax) continue;
+        if (!l->visible || l->opacity <= 0) continue;
+        // a clipped layer is drawn inside its base layer and moves with it
+        int bi = clip_base(a, li);
+        if (bi >= 0 && !a->layers[bi].visible) continue;
+        int mi = bi >= 0 ? bi : li;              // layer whose depth/motion we use
+        Layer *m = &a->layers[mi];
         uint32_t op = (uint32_t)(l->opacity * 256 / 100);
         // stereo: + depth = behind the screen. Left eye image moves left, right eye right.
-        int eyeofs = (int)lroundf(l->depth * slider * 0.6f * (float)eye);
-        bool wrap = l->scroll != 0;
-        int sc = a->scrollofs[li];
-        int bob = a->bob[li];
+        int eyeofs = (int)lroundf(m->depth * slider * 0.6f * (float)eye);
+        bool wrap = m->scroll != 0;
+        int sc = a->scrollofs[mi];
+        int bob = a->bob[mi];
+        const uint32_t *basepx = bi >= 0 ? a->layers[bi].px : NULL;
+        int y0 = l->ymin, y1 = l->ymax;
+        if (bi >= 0) { if (y0 < m->ymin) y0 = m->ymin; if (y1 > m->ymax) y1 = m->ymax; }
 
-        for (int y = 0; y < CH; y++) {
+        for (int y = 0; y < CH && y0 <= y1; y++) {
             int sy = y - bob;
-            if (sy < l->ymin || sy > l->ymax) continue;
+            if (sy < y0 || sy > y1) continue;
             const uint32_t *src = l->px + sy * CW;
+            const uint32_t *bsrc = basepx ? basepx + sy * CW : NULL;
             uint32_t *dst = out + y * TOPW + WIN_X;
-            int dx = eyeofs + a->rowofs[li][sy] + sc;   // screen x = source x + dx
-            if (wrap) {
-                int sx = (-dx) % CW;
-                if (sx < 0) sx += CW;
-                for (int x = 0; x < CW; x++) {
-                    uint32_t s = src[sx];
-                    if (++sx == CW) sx = 0;
-                    if (!(s >> 24)) continue;
-                    if (op < 256) s = px_scale(s, op);
-                    dst[x] = px_over(dst[x], s);
+            int dx = eyeofs + a->rowofs[mi][sy] + sc;   // screen x = source x + dx
+            int wx = ((-dx) % CW + CW) % CW;            // wrapping source x (no divide per pixel)
+            for (int x = 0; x < CW; x++) {
+                int sx;
+                if (wrap) { sx = wx; if (++wx == CW) wx = 0; }
+                else {
+                    // outside the painting, repeat its edge pixels so a shifted back
+                    // layer never opens a gap at the window edge
+                    sx = x - dx; sx = sx < 0 ? 0 : sx >= CW ? CW - 1 : sx;
                 }
-            } else {
-                // outside the painting, repeat its edge pixels so a shifted back
-                // layer never opens a gap at the window edge
-                for (int x = 0; x < CW; x++) {
-                    int sx = x - dx;
-                    uint32_t s = src[sx < 0 ? 0 : sx >= CW ? CW - 1 : sx];
-                    if (!(s >> 24)) continue;
-                    if (op < 256) s = px_scale(s, op);
-                    dst[x] = px_over(dst[x], s);
-                }
+                uint32_t s = src[sx];
+                if (!(s >> 24)) continue;
+                if (bsrc) { uint32_t ba = bsrc[sx] >> 24; if (!ba) continue; s = px_scale(s, ba + (ba >> 7)); }
+                if (op < 256) s = px_scale(s, op);
+                dst[x] = px_over(dst[x], s);
             }
         }
+        // animated effect-pen particles live on this layer
+        fx_draw_top(a, out, li, eyeofs + sc, bob, wrap);
     }
     ui_draw_top_hud(a, out);
 }
@@ -117,10 +122,12 @@ void render_flat(App *a, uint32_t *out, int x0, int y0, int x1, int y1)
 {
     for (int y = y0; y <= y1; y++)
         fill_row(out + y * CW + x0, x1 - x0 + 1, a->paper);
-    for (int li = 0; li < MAX_LAYERS; li++) {
+    for (int li = 0; li < a->nlayers; li++) {
         Layer *l = &a->layers[li];
         if (a->solo && li != a->cur) continue;
         if (!l->visible || l->ymin > l->ymax) continue;
+        int bi = a->solo ? -1 : clip_base(a, li);
+        if (bi >= 0 && !a->layers[bi].visible) continue;
         uint32_t op = (uint32_t)(l->opacity * 256 / 100);
         if (op == 0) op = 40;           // keep hidden-by-opacity layers faintly paintable
         // layers above the current one are shown faded so you can see what you paint
@@ -129,10 +136,12 @@ void render_flat(App *a, uint32_t *out, int x0, int y0, int x1, int y1)
         int yb = y1 < l->ymax ? y1 : l->ymax;
         for (int y = ya; y <= yb; y++) {
             const uint32_t *src = l->px + y * CW;
+            const uint32_t *bsrc = bi >= 0 ? a->layers[bi].px + y * CW : NULL;
             uint32_t *dst = out + y * CW;
             for (int x = x0; x <= x1; x++) {
                 uint32_t s = src[x];
                 if (!(s >> 24)) continue;
+                if (bsrc) { uint32_t ba = bsrc[x] >> 24; if (!ba) continue; s = px_scale(s, ba + (ba >> 7)); }
                 if (op < 256) s = px_scale(s, op);
                 dst[x] = px_over(dst[x], s);
             }

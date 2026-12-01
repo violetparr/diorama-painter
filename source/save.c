@@ -5,7 +5,7 @@
 #include <stdlib.h>
 
 #define MAGIC 0x524F4944u   // "DIOR"
-#define FILE_VERSION 1
+#define FILE_VERSION 2   // v2: layer count, clipping, effect emitters (v1 files still load)
 
 static void slot_path(App *a, int slot, char *out, size_t n)
 {
@@ -34,14 +34,20 @@ bool save_drawing(App *a, int slot)
     FILE *f = fopen(tmp, "wb");
     if (!f) return false;
     bool ok = w32(f, (int32_t)MAGIC) && w32(f, FILE_VERSION) && w32(f, (int32_t)a->paper) &&
-              w32(f, a->cur) && w32(f, MAX_LAYERS) && w32(f, (int32_t)a->color) && w32(f, (int32_t)a->color2);
+              w32(f, a->cur) && w32(f, a->nlayers) && w32(f, (int32_t)a->color) && w32(f, (int32_t)a->color2);
     uint8_t *buf = (uint8_t *)malloc(CW * CH * 6 + 16);   // worst case RLE
     if (!buf) ok = false;
-    for (int i = 0; ok && i < MAX_LAYERS; i++) {
+    for (int i = 0; ok && i < a->nlayers; i++) {
         Layer *l = &a->layers[i];
         ok = fwrite(l->name, sizeof l->name, 1, f) == 1 &&
              w32(f, l->visible) && w32(f, l->opacity) && w32(f, l->depth) && w32(f, l->scroll) &&
-             w32(f, l->wave) && w32(f, l->wave_amt) && w32(f, l->wave_speed) && w32(f, l->wave_size);
+             w32(f, l->wave) && w32(f, l->wave_amt) && w32(f, l->wave_speed) && w32(f, l->wave_size) &&
+             w32(f, l->clip) && w32(f, l->nemit);
+        for (int k = 0; ok && k < l->nemit; k++) {
+            const Emitter *e = &l->emit[k];
+            ok = w32(f, e->x) && w32(f, e->y) && w32(f, e->type | (e->size << 8) | (e->amount << 16)) &&
+                 w32(f, (int32_t)e->color);
+        }
         // RLE: (u16 run, u32 pixel)
         size_t n = 0;
         int k = 0;
@@ -69,8 +75,8 @@ bool load_drawing(App *a, int slot)
     FILE *f = fopen(p, "rb");
     if (!f) return false;
     int32_t magic, ver, paper, cur, nl, col, col2;
-    bool ok = r32(f, &magic) && magic == (int32_t)MAGIC && r32(f, &ver) && ver == FILE_VERSION &&
-              r32(f, &paper) && r32(f, &cur) && r32(f, &nl) && nl == MAX_LAYERS &&
+    bool ok = r32(f, &magic) && magic == (int32_t)MAGIC && r32(f, &ver) && (ver == 1 || ver == 2) &&
+              r32(f, &paper) && r32(f, &cur) && r32(f, &nl) && nl >= 1 && nl <= MAX_LAYERS &&
               r32(f, &col) && r32(f, &col2);
     if (!ok) { fclose(f); return false; }
 
@@ -79,12 +85,28 @@ bool load_drawing(App *a, int slot)
     uint32_t *pix = (uint32_t *)malloc((size_t)CW * CH * 4 * MAX_LAYERS);
     uint8_t *buf = (uint8_t *)malloc(CW * CH * 6 + 16);
     if (!pix || !buf) { free(pix); free(buf); fclose(f); return false; }
-    for (int i = 0; ok && i < MAX_LAYERS; i++) {
+    for (int i = 0; ok && i < nl; i++) {
         Layer *l = &tmp[i];
         memset(l, 0, sizeof *l);
-        int32_t v[8], n;
+        int32_t v[10] = {0}, n;
         ok = fread(l->name, sizeof l->name, 1, f) == 1;
-        for (int k = 0; ok && k < 8; k++) ok = r32(f, &v[k]);
+        int nv = ver >= 2 ? 10 : 8;
+        for (int k = 0; ok && k < nv; k++) ok = r32(f, &v[k]);
+        if (ok && ver >= 2) {
+            l->clip = v[8] != 0 && i > 0;
+            l->nemit = clampi(v[9], 0, MAX_EMIT);
+            if (v[9] != l->nemit) ok = false;
+            for (int k = 0; ok && k < l->nemit; k++) {
+                int32_t ex = 0, ey = 0, packed = 0, col = 0;
+                ok = r32(f, &ex) && r32(f, &ey) && r32(f, &packed) && r32(f, &col);
+                Emitter *e = &l->emit[k];
+                e->x = (int16_t)clampi(ex, 0, CW - 1); e->y = (int16_t)clampi(ey, 0, CH - 1);
+                e->type = (uint8_t)clampi(packed & 255, 0, FX_COUNT - 1);
+                e->size = (uint8_t)clampi((packed >> 8) & 255, 1, 10);
+                e->amount = (uint8_t)clampi((packed >> 16) & 255, 1, 100);
+                e->color = (uint32_t)col & 0xFFFFFF;
+            }
+        }
         ok = ok && r32(f, &n) && n > 0 && n <= CW * CH * 6 && fread(buf, 1, (size_t)n, f) == (size_t)n;
         if (!ok) break;
         l->name[sizeof l->name - 1] = 0;
@@ -111,14 +133,21 @@ bool load_drawing(App *a, int slot)
 
     for (int i = 0; i < MAX_LAYERS; i++) {
         uint32_t *keep = a->layers[i].px;
-        a->layers[i] = tmp[i];
-        a->layers[i].px = keep;
-        memcpy(keep, pix + (size_t)i * CW * CH, CW * CH * 4);
+        if (i < nl) {
+            a->layers[i] = tmp[i];
+            a->layers[i].px = keep;
+            memcpy(keep, pix + (size_t)i * CW * CH, CW * CH * 4);
+        } else {
+            layer_defaults(&a->layers[i], "LAYER", 0);
+            memset(keep, 0, CW * CH * 4);
+        }
         layer_recalc_bounds(&a->layers[i]);
     }
     free(pix);
+    a->nlayers = nl;
+    for (int i = 0; i < MAX_PARTICLES; i++) a->parts[i].alive = 0;
     a->paper = (uint32_t)paper & 0xFFFFFF;
-    a->cur = clampi(cur, 0, MAX_LAYERS - 1);
+    a->cur = clampi(cur, 0, nl - 1);
     a->color = (uint32_t)col & 0xFFFFFF;
     a->color2 = (uint32_t)col2 & 0xFFFFFF;
     rgb_to_hsv(a->color, &a->hue, &a->sat, &a->val);

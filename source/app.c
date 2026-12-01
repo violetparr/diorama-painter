@@ -45,24 +45,30 @@ void app_toast(App *a, const char *msg)
     a->toast_until = a->now_ms + 1400;
 }
 
-static const char *default_names[MAX_LAYERS] = {"SKY", "FAR", "MIDDLE", "NEAR", "FRONT", "TOP"};
+// a fresh layer with default settings (pixels untouched)
+void layer_defaults(Layer *l, const char *name, int depth)
+{
+    snprintf(l->name, sizeof l->name, "%s", name);
+    l->visible = true;
+    l->opacity = 100;
+    l->depth = depth;
+    l->scroll = 0;
+    l->wave = W_NONE;
+    l->wave_amt = 4;
+    l->wave_speed = 5;
+    l->wave_size = 6;
+    l->ymin = CH; l->ymax = -1;
+    l->clip = false;
+    l->nemit = 0;
+}
 
 static void default_layers(App *a)
 {
-    static const int depths[MAX_LAYERS] = {9, 6, 3, 0, -3, -6};
-    for (int i = 0; i < MAX_LAYERS; i++) {
-        Layer *l = &a->layers[i];
-        snprintf(l->name, sizeof l->name, "%s", default_names[i]);
-        l->visible = true;
-        l->opacity = 100;
-        l->depth = depths[i];
-        l->scroll = 0;
-        l->wave = W_NONE;
-        l->wave_amt = 4;
-        l->wave_speed = 5;
-        l->wave_size = 6;
-        l->ymin = CH; l->ymax = -1;
-    }
+    static const char *names[4] = {"SKY", "FAR", "NEAR", "FRONT"};
+    static const int depths[4] = {9, 5, 1, -3};
+    a->nlayers = 4;
+    for (int i = 0; i < MAX_LAYERS; i++)
+        layer_defaults(&a->layers[i], i < 4 ? names[i] : "LAYER", i < 4 ? depths[i] : 0);
 }
 
 bool app_init(App *a, const char *base_path)
@@ -78,15 +84,23 @@ bool app_init(App *a, const char *base_path)
     if (!a->mask || !a->flat) return false;
     default_layers(a);
 
-    a->cur = 3;
+    a->cur = 2;
     a->paper = 0xFFFFFF;
     a->tool = T_PEN;
     for (int t = 0; t < T_COUNT; t++) { a->bs.size[t] = 6; a->bs.opacity[t] = 100; }
     a->bs.size[T_AIR] = 24; a->bs.opacity[T_AIR] = 60;
     a->bs.size[T_WATER] = 18; a->bs.opacity[T_WATER] = 70;
-    a->bs.size[T_BLEND] = 14;
+    a->bs.size[T_BLEND] = 16;
+    a->bs.size[T_SMUDGE] = 14;
+    a->bs.size[T_BLUR] = 16;
     a->bs.size[T_ERASE] = 12;
     a->bs.drag = 50; a->bs.wet = 60; a->bs.flow = 40; a->bs.strength = 60; a->bs.tolerance = 12;
+    a->bs.mix = 50; a->bs.blur = 50;
+    a->bs.fx_type = FX_BUBBLES; a->bs.fx_amount = 50; a->bs.fx_size = 3;
+    a->bs.size[T_FX] = 14;
+    a->filter = F_SOFTEN;
+    for (int f = 0; f < F_COUNT; f++) a->fstrength[f] = 50;
+    a->fstrength[F_HUE] = 30; a->fstrength[F_LIGHT] = 20; a->fstrength[F_COLOUR] = 30;
     a->color = 0x2B4C9B;
     rgb_to_hsv(a->color, &a->hue, &a->sat, &a->val);
     a->color2 = 0xFFFFFF;
@@ -94,6 +108,7 @@ bool app_init(App *a, const char *base_path)
     a->active_widget = -1;
     a->confirm_id = -1;
     a->rng = 12345;
+    a->zoom = 1.0f;
     a->dx0 = 0; a->dy0 = 0; a->dx1 = CW - 1; a->dy1 = CH - 1;
 
     if (slot_exists(a, 0)) load_drawing(a, 0);   // carry on where you left off
@@ -129,6 +144,7 @@ void app_update(App *a, const Input *in)
     }
     ui_update(a, in);
     render_prepare(a);
+    if (a->playing) fx_update(a, dt);
 }
 
 void app_render_bottom(App *a, uint32_t *out)
@@ -140,13 +156,31 @@ void app_render_bottom(App *a, uint32_t *out)
             render_flat(a, a->flat, a->dx0, a->dy0, a->dx1, a->dy1);
             a->dx0 = 1; a->dx1 = 0;
         }
-        memcpy(out, a->flat, CW * CH * 4);
+        if (a->zoom <= 1.001f) {
+            memcpy(out, a->flat, CW * CH * 4);
+        } else {
+            // nearest-neighbour zoom of the cached flat canvas
+            uint32_t step = (uint32_t)(65536.0f / a->zoom);
+            uint32_t sx0 = (uint32_t)((a->vx + 0.5f / a->zoom) * 65536.0f);
+            for (int y = 0; y < CH; y++) {
+                int sy = clampi((int)(a->vy + (y + 0.5f) / a->zoom), 0, CH - 1);
+                const uint32_t *src = a->flat + sy * CW;
+                uint32_t *dst = out + y * CW;
+                uint32_t sx = sx0;
+                for (int x = 0; x < CW; x++, sx += step) {
+                    int ix = (int)(sx >> 16);
+                    dst[x] = src[ix < CW ? ix : CW - 1];
+                }
+            }
+        }
         if (a->picking) {
             d_rect(out, CW, CH, 0, 0, 60, 14, 0x23212D);
             d_text(out, CW, CH, 4, 4, "PICK", 0xF2A65A);
             d_rect(out, CW, CH, 34, 3, 22, 9, a->color);
         }
         if (a->solo) d_text(out, CW, CH, CW - 6 * 4 - 3, 4, "SOLO", 0xF2A65A);
+        fx_draw_bottom(a, out);
+        ui_draw_canvas_overlay(a, out);
     }
     if (a->now_ms < a->toast_until && a->toast[0]) {
         int w = d_text_w(a->toast) + 16;
