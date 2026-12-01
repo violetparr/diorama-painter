@@ -8,7 +8,7 @@
 #include <stdbool.h>
 
 #define APP_TITLE   "Diorama Painter"
-#define APP_VERSION "1.2.0"
+#define APP_VERSION "1.3.0"
 
 #define CW 320          // canvas width  (matches bottom screen, 1:1 with touch)
 #define CH 240          // canvas height
@@ -20,7 +20,9 @@
 #define MAX_EMIT 48       // effect-pen emitters per layer
 #define MAX_PARTICLES 700
 #define UNDO_MAX 10
-#define SAVE_SLOTS 3
+#define SAVE_SLOTS 8
+#define THW 72            // gallery thumbnail size
+#define THH 54
 
 // Pixels: 0xAARRGGBB, premultiplied alpha (layers).
 // Output buffers: 0x00RRGGBB.
@@ -103,7 +105,7 @@ typedef struct {
     Emitter emit[MAX_EMIT];
 } UndoEntry;
 
-enum { TAB_BRUSH, TAB_COLOUR, TAB_LAYERS, TAB_MOTION, TAB_FILTER, TAB_FILE, TAB_COUNT };
+enum { TAB_PAINT, TAB_LAYERS, TAB_MOTION, TAB_EFFECTS, TAB_GALLERY, TAB_COUNT };
 
 typedef struct App {
     Layer layers[MAX_LAYERS];
@@ -154,7 +156,9 @@ typedef struct App {
 
     // zoom / view (bottom screen shows canvas from (vx,vy) at "zoom" x)
     float zoom, vx, vy;
-    int zgrab;                  // stylus gesture: 0 none, 2 moving the canvas, 3 sizing the brush
+    float zoom_target;          // zoom glides toward this
+    double dt;                  // seconds since last frame
+    int zgrab;                  // stylus gesture: 0 none, 2 moving the canvas (hand)
     float zt0x, zt0y, zv0x, zv0y;
     int size0;
 
@@ -163,6 +167,21 @@ typedef struct App {
     uint32_t prev_held;
     double menu_press_ms;
     bool menu_by_press;         // menu opened by this L press (closes on release if held)
+
+    // gallery
+    int gal_sel;                // selected slot 1..SAVE_SLOTS
+    bool thumbs_valid;
+    bool thumb_has[SAVE_SLOTS + 1];
+    uint32_t thumbs[SAVE_SLOTS + 1][THW * THH];
+    bool show_help;
+
+    // Colors!-style visual cues
+    double layer_flash_until;   // show layer squares after switching
+    double zoom_flash_until;    // show zoom % badge
+    int last_tx, last_ty;       // stylus position
+    uint32_t pick_prev;         // colour before the picker started
+    bool cursor_on;             // brush outline on the top screen
+    float cur_cx, cur_cy;
 
     // bottom-screen cache
     uint32_t *flat;             // CW*CH composite for bottom screen
@@ -230,6 +249,7 @@ void ui_update(App *a, const Input *in);
 void ui_draw(App *a, uint32_t *out);
 void ui_draw_top_hud(App *a, uint32_t *out);
 void ui_draw_canvas_overlay(App *a, uint32_t *out);
+void d_round(uint32_t *buf, int bw, int bh, int x, int y, int w, int h, int r, uint32_t c, int alpha);
 
 // draw.c (tiny 2D helpers on 0x00RRGGBB buffers)
 void d_rect(uint32_t *buf, int bw, int bh, int x, int y, int w, int h, uint32_t c);
@@ -244,6 +264,7 @@ bool save_drawing(App *a, int slot);   // slot 0 = autosave
 bool load_drawing(App *a, int slot);
 bool export_bmp(App *a, char *name_out, int name_len);
 bool slot_exists(App *a, int slot);
+bool load_thumb(App *a, int slot, uint32_t *out);
 void settings_save(App *a);
 void settings_load(App *a);
 

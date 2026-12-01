@@ -31,6 +31,24 @@ void d_blend_rect(uint32_t *buf, int bw, int bh, int x, int y, int w, int h, uin
     }
 }
 
+void d_round(uint32_t *buf, int bw, int bh, int x, int y, int w, int h, int r, uint32_t c, int alpha)
+{
+    uint32_t s = px_scale(0xFF000000u | c, (uint32_t)clampi(alpha, 0, 256));
+    for (int j = 0; j < h; j++) {
+        int py = y + j;
+        if (py < 0 || py >= bh) continue;
+        int inset = 0;
+        int dy = j < r ? r - j : (j >= h - r ? j - (h - r - 1) : 0);
+        if (dy > 0) { while (inset < r && (r - inset) * (r - inset) + dy * dy > r * r + r) inset++; }
+        uint32_t *row = buf + py * bw;
+        for (int i = inset; i < w - inset; i++) {
+            int px = x + i;
+            if (px < 0 || px >= bw) continue;
+            row[px] = alpha >= 256 ? c : px_over(row[px], s);
+        }
+    }
+}
+
 void d_circle(uint32_t *buf, int bw, int bh, int cx, int cy, int r, uint32_t c, bool fill)
 {
     if (r < 1) r = 1;

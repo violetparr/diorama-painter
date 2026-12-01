@@ -109,6 +109,8 @@ bool app_init(App *a, const char *base_path)
     a->confirm_id = -1;
     a->rng = 12345;
     a->zoom = 1.0f;
+    a->zoom_target = 1.0f;
+    a->gal_sel = 1;
     a->dx0 = 0; a->dy0 = 0; a->dx1 = CW - 1; a->dy1 = CH - 1;
 
     settings_load(a);
@@ -135,6 +137,7 @@ void app_update(App *a, const Input *in)
     if (dt > 0.1) dt = 0.1;
     a->last_ms = in->time_ms;
     a->have_last = true;
+    a->dt = dt;
     if (a->playing) a->anim_t += dt;
 
     if (in->down & K_START) {
@@ -150,39 +153,31 @@ void app_update(App *a, const Input *in)
 
 void app_render_bottom(App *a, uint32_t *out)
 {
-    if (a->menu) {
-        ui_draw(a, out);
+    // the painting is always visible; the menu floats over it (like Colors! 3D)
+    if (a->dx0 <= a->dx1) {
+        render_flat(a, a->flat, a->dx0, a->dy0, a->dx1, a->dy1);
+        a->dx0 = 1; a->dx1 = 0;
+    }
+    if (a->zoom <= 1.001f) {
+        memcpy(out, a->flat, CW * CH * 4);
     } else {
-        if (a->dx0 <= a->dx1) {
-            render_flat(a, a->flat, a->dx0, a->dy0, a->dx1, a->dy1);
-            a->dx0 = 1; a->dx1 = 0;
-        }
-        if (a->zoom <= 1.001f) {
-            memcpy(out, a->flat, CW * CH * 4);
-        } else {
-            // nearest-neighbour zoom of the cached flat canvas
-            uint32_t step = (uint32_t)(65536.0f / a->zoom);
-            uint32_t sx0 = (uint32_t)((a->vx + 0.5f / a->zoom) * 65536.0f);
-            for (int y = 0; y < CH; y++) {
-                int sy = clampi((int)(a->vy + (y + 0.5f) / a->zoom), 0, CH - 1);
-                const uint32_t *src = a->flat + sy * CW;
-                uint32_t *dst = out + y * CW;
-                uint32_t sx = sx0;
-                for (int x = 0; x < CW; x++, sx += step) {
-                    int ix = (int)(sx >> 16);
-                    dst[x] = src[ix < CW ? ix : CW - 1];
-                }
+        // nearest-neighbour zoom of the cached flat canvas
+        uint32_t step = (uint32_t)(65536.0f / a->zoom);
+        uint32_t sx0 = (uint32_t)((a->vx + 0.5f / a->zoom) * 65536.0f);
+        for (int y = 0; y < CH; y++) {
+            int sy = clampi((int)(a->vy + (y + 0.5f) / a->zoom), 0, CH - 1);
+            const uint32_t *src = a->flat + sy * CW;
+            uint32_t *dst = out + y * CW;
+            uint32_t sx = sx0;
+            for (int x = 0; x < CW; x++, sx += step) {
+                int ix = (int)(sx >> 16);
+                dst[x] = src[ix < CW ? ix : CW - 1];
             }
         }
-        if (a->picking) {
-            d_rect(out, CW, CH, 0, 0, 60, 14, 0x23212D);
-            d_text(out, CW, CH, 4, 4, "PICK", 0xF2A65A);
-            d_rect(out, CW, CH, 34, 3, 22, 9, a->color);
-        }
-        if (a->solo) d_text(out, CW, CH, CW - 6 * 4 - 3, 4, "SOLO", 0xF2A65A);
-        fx_draw_bottom(a, out);
-        ui_draw_canvas_overlay(a, out);
     }
+    fx_draw_bottom(a, out);
+    if (a->menu) ui_draw(a, out);
+    else ui_draw_canvas_overlay(a, out);
     if (a->now_ms < a->toast_until && a->toast[0]) {
         int w = d_text_w(a->toast) + 16;
         int x = (CW - w) / 2, y = CH - 26;

@@ -6,13 +6,16 @@
 #include <math.h>
 
 // theme
-#define C_BG     0x23212DU
-#define C_PANEL  0x2F2C3BU
-#define C_PANEL2 0x3A3649U
-#define C_TEXT   0xEDE9F5U
-#define C_DIM    0x8F8AA0U
-#define C_ACCENT 0xF2A65AU
-#define C_ACC2   0x7FC8F8U
+// light, rounded look like Colors! 3D
+#define C_BG     0xF6F5F9U    // panels
+#define C_PANEL  0xE9E7EFU    // inner panels / rows
+#define C_PANEL2 0xE1DEE8U    // buttons
+#define C_TEXT   0x2B2834U
+#define C_DIM    0x8A8597U
+#define C_ACCENT 0xE8649BU    // pink
+#define C_ACC2   0x3D86D6U    // blue
+#define C_LINE   0xC9C5D3U
+#define C_OFF    0xB3AEC0U
 
 enum { MODE_DRAW, MODE_HIT };
 
@@ -29,12 +32,6 @@ typedef struct {
 static const char *tool_names[T_COUNT] = {"PEN", "AIR", "WATER", "BLEND", "SMUDGE", "BLUR", "ERASE", "FILL", "GRAD", "FX"};
 static const char *wave_names[W_COUNT] = {"NONE", "SWAY", "WIBBLE", "BREEZE", "BOB"};
 
-static const uint32_t palette[16] = {
-    0x8FD3FF, 0x2B4C9B, 0xFFFFFF, 0x1C1B22,
-    0x5DBB4A, 0x2E6B34, 0xFFD447, 0xF28C28,
-    0xD8343B, 0xF7A1C4, 0x7D4AB5, 0x7A4B2A,
-    0xE8C98F, 0x8A8A8A, 0xFF7A59, 0xEEF3FA,
-};
 
 static bool inside(int x, int y, int rx, int ry, int rw, int rh)
 {
@@ -50,10 +47,10 @@ static bool button(Ctx *c, int id, int x, int y, int w, int h, const char *label
         bool conf = c->a->confirm_id == id && c->a->now_ms < c->a->confirm_until;
         uint32_t bg = selected ? C_ACCENT : (conf ? 0xC0444AU : C_PANEL2);
         d_rect(c->buf, CW, CH, x, y, w, h, bg);
-        d_frame(c->buf, CW, CH, x, y, w, h, selected ? 0xFFD9A8U : 0x4A4560U);
+        d_frame(c->buf, CW, CH, x, y, w, h, selected ? 0xC94F84U : C_LINE);
         const char *txt = conf ? "SURE?" : label;
         int tw = d_text_w(txt);
-        d_text(c->buf, CW, CH, x + (w - tw) / 2, y + (h - 7) / 2, txt, selected ? 0x23212DU : C_TEXT);
+        d_text(c->buf, CW, CH, x + (w - tw) / 2, y + (h - 7) / 2, txt, selected ? 0xFFFFFFU : C_TEXT);
         return false;
     }
     if (!c->consumed && c->pressed && inside(c->tx, c->ty, x, y, w, h)) {
@@ -82,19 +79,19 @@ static bool slider(Ctx *c, int id, int x, int y, int w, const char *label, int *
 {
     int tx0 = x + 68, tx1 = x + w - 34;     // track
     if (c->mode == MODE_DRAW) {
-        uint32_t tc = enabled ? C_TEXT : 0x5A556BU;
+        uint32_t tc = enabled ? C_TEXT : C_OFF;
         d_text(c->buf, CW, CH, x + 2, y + 7, label, tc);
-        d_rect(c->buf, CW, CH, tx0, y + 9, tx1 - tx0, 3, enabled ? 0x55506AU : 0x3A3649U);
+        d_rect(c->buf, CW, CH, tx0, y + 9, tx1 - tx0, 3, enabled ? C_LINE : C_PANEL);
         int kx = tx0 + (*val - lo) * (tx1 - tx0) / (hi - lo);
         if (lo < 0) {   // centre tick for signed sliders
             int zx = tx0 + (0 - lo) * (tx1 - tx0) / (hi - lo);
             d_rect(c->buf, CW, CH, zx, y + 6, 1, 9, C_DIM);
             int a0 = kx < zx ? kx : zx, a1 = kx < zx ? zx : kx;
-            d_rect(c->buf, CW, CH, a0, y + 9, a1 - a0, 3, enabled ? C_ACCENT : 0x5A556BU);
+            d_rect(c->buf, CW, CH, a0, y + 9, a1 - a0, 3, enabled ? C_ACCENT : C_OFF);
         } else {
-            d_rect(c->buf, CW, CH, tx0, y + 9, kx - tx0, 3, enabled ? C_ACCENT : 0x5A556BU);
+            d_rect(c->buf, CW, CH, tx0, y + 9, kx - tx0, 3, enabled ? C_ACCENT : C_OFF);
         }
-        d_rect(c->buf, CW, CH, kx - 3, y + 4, 7, 13, enabled ? (c->a->active_widget == id ? 0xFFFFFFU : C_TEXT) : 0x5A556BU);
+        d_rect(c->buf, CW, CH, kx - 3, y + 4, 7, 13, enabled ? (c->a->active_widget == id ? 0xFFFFFFU : C_TEXT) : C_OFF);
         char s[16];
         snprintf(s, sizeof s, lo < 0 && *val > 0 ? "+%d" : "%d", *val);
         d_text(c->buf, CW, CH, x + w - 28, y + 7, s, tc);
@@ -118,158 +115,181 @@ static void label(Ctx *c, int x, int y, const char *s, uint32_t col)
     if (c->mode == MODE_DRAW) d_text(c->buf, CW, CH, x, y, s, col);
 }
 
-// Which button does which job. Right-handed: shoulder L = menu, R = undo, jobs on the D-pad.
-// Left-handed: everything mirrors onto R and the face buttons.
-typedef struct { uint32_t menu, undo, pan, pick, size, redo; const char *n_menu, *n_undo, *n_pan, *n_pick, *n_size, *n_redo; } KeyMap;
+// Which button does which job (Colors! 3D style).
+// Right-handed: L = menu, R = undo, D-pad right = colour picker, D-pad left = hand,
+// D-pad up/down = change brush. Left-handed: mirrored onto R and the face buttons.
+typedef struct { uint32_t menu, undo, pan, pick, tprev, tnext; const char *n_menu, *n_undo, *n_pan, *n_pick, *n_tools; } KeyMap;
 
 static KeyMap keymap(const App *a)
 {
-    if (a->lefty) return (KeyMap){K_R, K_L, K_X, K_A, K_B, K_Y, "R", "L", "X", "A", "B", "Y"};
-    return (KeyMap){K_L, K_R, K_UP, K_LEFT, K_DOWN, K_RIGHT, "L", "R", "UP", "LEFT", "DOWN", "RIGHT"};
+    if (a->lefty) return (KeyMap){K_R, K_L, K_A, K_Y, K_X, K_B, "R", "L", "A", "Y", "X/B"};
+    return (KeyMap){K_L, K_R, K_LEFT, K_RIGHT, K_UP, K_DOWN, "L", "R", "<", ">", "^/~"};
+}
+
+// vertical gauge (Colors-style size / opacity)
+static bool vslider(Ctx *c, int id, int x, int y, int w, int h, const char *label, int *val, int lo, int hi)
+{
+    int ty0 = y + 16, ty1 = y + h - 16;        // track top / bottom
+    if (c->mode == MODE_DRAW) {
+        char s[12];
+        snprintf(s, sizeof s, "%d", *val);
+        d_text(c->buf, CW, CH, x + (w - d_text_w(s)) / 2, y + 3, s, C_TEXT);
+        int mx = x + w / 2;
+        d_rect(c->buf, CW, CH, mx - 1, ty0, 3, ty1 - ty0, C_LINE);
+        int ky = ty1 - (*val - lo) * (ty1 - ty0) / (hi - lo);
+        d_rect(c->buf, CW, CH, mx - 1, ky, 3, ty1 - ky, C_ACCENT);
+        d_circle(c->buf, CW, CH, mx, ky, 7, 0xFFFFFF, true);
+        d_circle(c->buf, CW, CH, mx, ky, 7, c->a->active_widget == id ? C_ACCENT : 0x8A8597U, false);
+        d_text(c->buf, CW, CH, x + (w - d_text_w(label)) / 2, y + h - 10, label, C_DIM);
+        return false;
+    }
+    if (!c->consumed && c->pressed && inside(c->tx, c->ty, x, y, w, h)) {
+        c->consumed = true;
+        c->a->active_widget = id;
+    }
+    if (c->a->active_widget == id && c->held) {
+        int v = lo + ((ty1 - c->ty) * (hi - lo) + (ty1 - ty0) / 2) / (ty1 - ty0);
+        v = clampi(v, lo, hi);
+        if (v != *val) { *val = v; return true; }
+    }
+    return false;
 }
 
 // ------------------------------------------------------------ tabs
 
-static void tab_brush(Ctx *c)
+// The main page, laid out like Colors! 3D:
+// colour box + brushes on the left, colour ring in the middle, gauges on the right.
+static uint32_t ring_cache[200 * 200];
+static int ring_cache_r = -1;
+static uint32_t sq_cache[120 * 120];
+static float sq_cache_hue = -1;
+static int sq_cache_s = -1;
+
+typedef struct { const char *label; int *val; int lo, hi; int id; } Gauge;
+
+static int tool_gauges(App *a, Gauge *g)
 {
-    App *a = c->a;
-    // two rows of five tools
-    for (int t = 0; t < T_COUNT; t++) {
-        int row = t / 5, col = t % 5;
-        if (button(c, 100 + t, 2 + col * 64, 25 + row * 24, 60, 22, tool_names[t], a->tool == t)) a->tool = t;
+    int n = 0;
+    BrushSettings *b = &a->bs;
+    int t = a->tool;
+    if (t == T_FX) {
+        g[n++] = (Gauge){"SIZE", &b->fx_size, 1, 10, 151};
+        g[n++] = (Gauge){"AMT", &b->fx_amount, 1, 100, 150};
+        g[n++] = (Gauge){"GAP", &b->size[T_FX], 4, 40, 152};
+        return n;
     }
-
-    int y = 76;
-    if (a->tool == T_FX) {
-        // effect pens: pick an effect, then draw where it should come from
-        for (int k = 0; k < FX_COUNT; k++) {
-            int row = k / 4, col = k % 4;
-            if (button(c, 140 + k, 2 + col * 80, y + row * 24, 76, 22, fx_names[k], a->bs.fx_type == k)) a->bs.fx_type = k;
-        }
-        y += 50;
-        slider(c, 150, 4, y, 312, "AMOUNT", &a->bs.fx_amount, 1, 100, true); y += 22;
-        slider(c, 151, 4, y, 312, "SIZE", &a->bs.fx_size, 1, 10, true); y += 22;
-        if (c->mode != MODE_DRAW) return;
-        int py = 172;
-        d_rect(c->buf, CW, CH, 4, py, 312, 50, C_PANEL);
-        d_text(c->buf, CW, CH, 10, py + 6, "DRAW TO PLACE ANIMATED EFFECTS ON THIS LAYER.", C_TEXT);
-        d_text(c->buf, CW, CH, 10, py + 18, "THEY USE YOUR COLOUR AND THE LAYER'S 3D DEPTH.", C_DIM);
-        d_text(c->buf, CW, CH, 10, py + 30, "ERASER REMOVES THEM. TIP: DROPS ON THE FRONT", C_DIM);
-        d_text(c->buf, CW, CH, 10, py + 40, "LAYER LOOK LIKE WATER ON THE SCREEN.", C_DIM);
-        return;
+    if (t != T_FILL && t != T_GRAD) g[n++] = (Gauge){"SIZE", &b->size[t], 1, 40, 120};
+    g[n++] = (Gauge){"OPAC", &b->opacity[t], 1, 100, 121};
+    switch (t) {
+    case T_WATER:  g[n++] = (Gauge){"DRAG", &b->drag, 0, 100, 122}; g[n++] = (Gauge){"WET", &b->wet, 0, 100, 123}; break;
+    case T_AIR:    g[n++] = (Gauge){"FLOW", &b->flow, 1, 100, 124}; break;
+    case T_BLEND:  g[n++] = (Gauge){"MIX", &b->mix, 1, 100, 127}; break;
+    case T_SMUDGE: g[n++] = (Gauge){"STR", &b->strength, 1, 100, 125}; break;
+    case T_BLUR:   g[n++] = (Gauge){"AMT", &b->blur, 1, 100, 128}; break;
+    case T_FILL:   g[n++] = (Gauge){"TOL", &b->tolerance, 0, 100, 126}; break;
     }
-    bool sized = a->tool != T_FILL && a->tool != T_GRAD;
-    slider(c, 120, 4, y, 312, "SIZE", &a->bs.size[a->tool], 1, 40, sized); y += 22;
-    slider(c, 121, 4, y, 312, "OPACITY", &a->bs.opacity[a->tool], 1, 100, true); y += 22;
-    switch (a->tool) {
-    case T_WATER:
-        slider(c, 122, 4, y, 312, "DRAG", &a->bs.drag, 0, 100, true); y += 22;
-        slider(c, 123, 4, y, 312, "WET", &a->bs.wet, 0, 100, true); y += 22;
-        break;
-    case T_AIR:    slider(c, 124, 4, y, 312, "FLOW", &a->bs.flow, 1, 100, true); y += 22; break;
-    case T_BLEND:  slider(c, 127, 4, y, 312, "MIX", &a->bs.mix, 1, 100, true); y += 22; break;
-    case T_SMUDGE: slider(c, 125, 4, y, 312, "STRENGTH", &a->bs.strength, 1, 100, true); y += 22; break;
-    case T_BLUR:   slider(c, 128, 4, y, 312, "AMOUNT", &a->bs.blur, 1, 100, true); y += 22; break;
-    case T_FILL:   slider(c, 126, 4, y, 312, "TOLERANCE", &a->bs.tolerance, 0, 100, true); y += 22; break;
-    }
-
-    if (c->mode != MODE_DRAW) return;
-    // preview + description
-    int py = 168;
-    d_rect(c->buf, CW, CH, 4, py, 312, 54, C_PANEL);
-    int r = a->bs.size[a->tool] / 2; if (r < 1) r = 1;
-    d_rect(c->buf, CW, CH, 8, py + 4, 46, 46, a->paper);
-    if (sized) d_circle(c->buf, CW, CH, 31, py + 27, r > 21 ? 21 : r, a->tool == T_ERASE ? 0x999999U : a->color, a->tool != T_ERASE);
-    else d_rect(c->buf, CW, CH, 14, py + 10, 34, 34, a->color);
-    static const char *desc[T_COUNT][3] = {
-        {"SOLID INK. SMOOTH EDGES,", "EVEN COLOUR EVEN WHEN", "STROKES OVERLAP."},
-        {"SOFT SPRAY THAT BUILDS UP", "THE LONGER YOU HOLD IT.", ""},
-        {"WATERCOLOUR. SOAKS UP PAINT", "DRAG = HOW MUCH IT PULLS PAINT", "WET = HOW FAR THE PAINT RUNS"},
-        {"MIXES THE COLOURS UNDER", "THE BRUSH TOGETHER.", ""},
-        {"DRAGS PAINT ALONG, LIKE A", "FINGER IN WET PAINT.", ""},
-        {"SOFTENS EDGES AND DETAIL", "UNDER THE BRUSH.", ""},
-        {"RUBS OUT PAINT ON", "THIS LAYER ONLY.", ""},
-        {"TAP TO FILL AN AREA", "OF THIS LAYER.", "GREAT FOR SKIES."},
-        {"DRAG A LINE: FILLS THE LAYER", "MAIN COLOUR -> 2ND COLOUR", "(SET 2ND IN COLOUR TAB)"},
-        {"", "", ""},
-    };
-    for (int i = 0; i < 3; i++) d_text(c->buf, CW, CH, 62, py + 6 + i * 11, desc[a->tool][i], i ? C_DIM : C_TEXT);
-    char s[40];
-    snprintf(s, sizeof s, "LAYER %d", a->cur + 1);
-    d_text(c->buf, CW, CH, 62, py + 41, s, C_ACC2);
+    return n;
 }
 
-static uint32_t sv_cache[120 * 120];
-static float sv_cache_hue = -1;
-
-static void tab_colour(Ctx *c)
+static void tab_paint(Ctx *c)
 {
     App *a = c->a;
-    const int sx = 6, sy = 26, ss = 120;
-    const int hx = 132, hw = 18;
-
+    // --- colour box (top left): main colour, with the 2nd colour tucked behind; tap to swap
     if (c->mode == MODE_DRAW) {
-        if (a->hue != sv_cache_hue) {
-            for (int y = 0; y < ss; y++)
-                for (int x = 0; x < ss; x++)
-                    sv_cache[y * ss + x] = hsv_to_rgb(a->hue, x / (float)(ss - 1), 1.0f - y / (float)(ss - 1));
-            sv_cache_hue = a->hue;
-        }
-        for (int y = 0; y < ss; y++) memcpy(c->buf + (sy + y) * CW + sx, sv_cache + y * ss, ss * 4);
-        int kx = sx + (int)(a->sat * (ss - 1)), ky = sy + (int)((1 - a->val) * (ss - 1));
-        d_circle(c->buf, CW, CH, kx, ky, 5, 0xFFFFFF, false);
-        d_circle(c->buf, CW, CH, kx, ky, 4, 0x000000, false);
-        for (int y = 0; y < ss; y++) d_rect(c->buf, CW, CH, hx, sy + y, hw, 1, hsv_to_rgb(y / (float)ss, 1, 1));
-        int hy = sy + (int)(a->hue * ss);
-        d_frame(c->buf, CW, CH, hx - 2, hy - 2, hw + 4, 5, 0xFFFFFF);
-    } else if (!c->consumed) {
-        if (c->pressed && inside(c->tx, c->ty, sx - 4, sy - 4, ss + 8, ss + 8)) { a->active_widget = 200; c->consumed = true; }
-        if (c->pressed && inside(c->tx, c->ty, hx - 6, sy - 4, hw + 10, ss + 8)) { a->active_widget = 201; c->consumed = true; }
-    }
-    if (c->mode == MODE_HIT && c->held) {
-        if (a->active_widget == 200) {
-            a->sat = clampf((c->tx - sx) / (float)(ss - 1), 0, 1);
-            a->val = clampf(1 - (c->ty - sy) / (float)(ss - 1), 0, 1);
-            a->color = hsv_to_rgb(a->hue, a->sat, a->val);
-        } else if (a->active_widget == 201) {
-            a->hue = clampf((c->ty - sy) / (float)ss, 0, 0.999f);
-            a->color = hsv_to_rgb(a->hue, a->sat, a->val);
-        }
-    }
-
-    // palette 4x4
-    for (int i = 0; i < 16; i++) {
-        int px = 160 + (i % 4) * 39, py = 26 + (i / 4) * 31;
-        if (c->mode == MODE_DRAW) {
-            d_rect(c->buf, CW, CH, px, py, 36, 28, palette[i]);
-            d_frame(c->buf, CW, CH, px, py, 36, 28, palette[i] == a->color ? C_ACCENT : 0x4A4560U);
-        } else if (!c->consumed && c->pressed && inside(c->tx, c->ty, px, py, 36, 28)) {
-            c->consumed = true;
-            a->color = palette[i];
-            rgb_to_hsv(a->color, &a->hue, &a->sat, &a->val);
-        }
-    }
-
-    // main / second colour + swap
-    int y = 156;
-    if (c->mode == MODE_DRAW) {
-        d_text(c->buf, CW, CH, 8, y, "MAIN", C_DIM);
-        d_text(c->buf, CW, CH, 62, y, "2ND", C_DIM);
-        d_rect(c->buf, CW, CH, 6, y + 10, 46, 34, a->color);
-        d_frame(c->buf, CW, CH, 6, y + 10, 46, 34, C_ACCENT);
-        d_rect(c->buf, CW, CH, 60, y + 10, 46, 34, a->color2);
-        d_frame(c->buf, CW, CH, 60, y + 10, 46, 34, 0x4A4560U);
-        char s[16];
-        snprintf(s, sizeof s, "#%06X", (unsigned)a->color);
-        d_text(c->buf, CW, CH, 6, y + 50, s, C_TEXT);
-    }
-    if (button(c, 210, 114, y + 10, 60, 34, "SWAP", false)) {
+        d_round(c->buf, CW, CH, 4, 4, 56, 40, 6, C_BG, 240);
+        d_round(c->buf, CW, CH, 30, 22, 26, 18, 3, a->color2, 256);
+        d_round(c->buf, CW, CH, 8, 8, 34, 26, 4, a->color, 256);
+        d_frame(c->buf, CW, CH, 8, 8, 34, 26, C_LINE);
+    } else if (!c->consumed && c->pressed && inside(c->tx, c->ty, 4, 4, 56, 40)) {
+        c->consumed = true;
         uint32_t t = a->color; a->color = a->color2; a->color2 = t;
         rgb_to_hsv(a->color, &a->hue, &a->sat, &a->val);
     }
-    if (button(c, 211, 180, y + 10, 134, 34, "MAIN -> 2ND", false)) a->color2 = a->color;
-    label(c, 116, y + 50, a->lefty ? "TIP: HOLD A + TOUCH CANVAS" : "TIP: HOLD LEFT (OR Y) +", C_DIM);
-    label(c, 116, y + 62, a->lefty ? "TO PICK A COLOUR" : "TOUCH CANVAS TO PICK", C_DIM);
+    // --- brushes (left column)
+    if (c->mode == MODE_DRAW) d_round(c->buf, CW, CH, 4, 48, 56, 166, 6, C_BG, 240);
+    for (int t = 0; t < T_COUNT; t++)
+        if (button(c, 100 + t, 7, 51 + t * 16, 50, 15, tool_names[t], a->tool == t)) a->tool = t;
+
+    // --- gauges (right panel)
+    Gauge g[4];
+    int ng = tool_gauges(a, g);
+    int gw = 29, pw = ng * gw + 6, px = CW - 4 - pw;
+    if (c->mode == MODE_DRAW) d_round(c->buf, CW, CH, px, 22, pw, 192, 8, C_BG, 240);
+    for (int i = 0; i < ng; i++) vslider(c, g[i].id, px + 3 + i * gw, 24, gw, 188, g[i].label, g[i].val, g[i].lo, g[i].hi);
+    // undo / redo pills above the gauges
+    if (button(c, 20, CW - 60, 3, 27, 16, "UNDO", false)) undo_do(a);
+    if (button(c, 21, CW - 31, 3, 27, 16, "REDO", false)) redo_do(a);
+
+    // --- colour ring + saturation/brightness square (middle)
+    int left = 64, right = px - 4;
+    int top = 4, bottom = 214;
+    if (a->tool == T_FX) {
+        // effect type: one pill that cycles through the effects
+        char s[24]; snprintf(s, sizeof s, "< %s >", fx_names[a->bs.fx_type]);
+        if (button(c, 140, left + 4, 4, right - left - 8, 18, s, true)) a->bs.fx_type = (a->bs.fx_type + 1) % FX_COUNT;
+        top = 24;
+    }
+    int R = (right - left) / 2 - 2;
+    if (R > (bottom - top) / 2 - 2) R = (bottom - top) / 2 - 2;
+    if (R > 98) R = 98;
+    int cx = (left + right) / 2, cy = (top + bottom) / 2;
+    int ri = R - 13;                           // inner radius of the ring
+    int sq = (int)((ri - 4) * 1.41421f);       // square that fits inside the ring
+    int sx = cx - sq / 2, sy = cy - sq / 2;
+    if (c->mode == MODE_DRAW) {
+        if (ring_cache_r != R) {
+            for (int y = 0; y < 2 * R + 1; y++)
+                for (int x = 0; x < 2 * R + 1; x++) {
+                    float dx = x - R, dy = y - R, d = sqrtf(dx * dx + dy * dy);
+                    uint32_t v = 0;
+                    if (d <= R + 0.5f && d >= ri - 0.5f) {
+                        float hh = atan2f(dx, -dy) / 6.2831853f; if (hh < 0) hh += 1;
+                        v = 0xFF000000u | hsv_to_rgb(hh, 1, 1);
+                    } else if (d > R + 0.5f && d <= R + 2.0f) v = 0xFF000000u | 0xFFFFFFu;
+                    else if (d < ri - 0.5f && d >= ri - 2.0f) v = 0xFF000000u | 0xFFFFFFu;
+                    ring_cache[y * 200 + x] = v;
+                }
+            ring_cache_r = R;
+        }
+        for (int y = 0; y < 2 * R + 1; y++)
+            for (int x = 0; x < 2 * R + 1; x++) {
+                uint32_t v = ring_cache[y * 200 + x];
+                int X = cx - R + x, Y = cy - R + y;
+                if ((v >> 24) && X >= 0 && Y >= 0 && X < CW && Y < CH) c->buf[Y * CW + X] = v & 0xFFFFFF;
+            }
+        if (a->hue != sq_cache_hue || sq != sq_cache_s) {
+            for (int y = 0; y < sq; y++)
+                for (int x = 0; x < sq; x++)
+                    sq_cache[y * 120 + x] = hsv_to_rgb(a->hue, x / (float)(sq - 1), 1.0f - y / (float)(sq - 1));
+            sq_cache_hue = a->hue; sq_cache_s = sq;
+        }
+        d_rect(c->buf, CW, CH, sx - 2, sy - 2, sq + 4, sq + 4, 0xFFFFFF);
+        for (int y = 0; y < sq; y++) memcpy(c->buf + (sy + y) * CW + sx, sq_cache + y * 120, sq * 4);
+        // markers
+        float an = a->hue * 6.2831853f;
+        int hx = cx + (int)lroundf(sinf(an) * (ri + R) / 2), hy = cy - (int)lroundf(cosf(an) * (ri + R) / 2);
+        d_circle(c->buf, CW, CH, hx, hy, 6, 0xFFFFFF, false);
+        d_circle(c->buf, CW, CH, hx, hy, 5, 0x333333, false);
+        int kx = sx + (int)(a->sat * (sq - 1)), ky = sy + (int)((1 - a->val) * (sq - 1));
+        d_circle(c->buf, CW, CH, kx, ky, 5, 0xFFFFFF, false);
+        d_circle(c->buf, CW, CH, kx, ky, 4, 0x333333, false);
+    } else if (!c->consumed && c->pressed) {
+        float dx = c->tx - cx, dy = c->ty - cy, d = sqrtf(dx * dx + dy * dy);
+        if (inside(c->tx, c->ty, sx - 3, sy - 3, sq + 6, sq + 6)) { a->active_widget = 200; c->consumed = true; }
+        else if (d >= ri - 6 && d <= R + 6) { a->active_widget = 201; c->consumed = true; }
+    }
+    if (c->mode == MODE_HIT && c->held) {
+        if (a->active_widget == 200) {
+            a->sat = clampf((c->tx - sx) / (float)(sq - 1), 0, 1);
+            a->val = clampf(1 - (c->ty - sy) / (float)(sq - 1), 0, 1);
+            a->color = hsv_to_rgb(a->hue, a->sat, a->val);
+        } else if (a->active_widget == 201) {
+            float hh = atan2f((float)(c->tx - cx), (float)(cy - c->ty)) / 6.2831853f;
+            if (hh < 0) hh += 1;
+            a->hue = clampf(hh, 0, 0.999f);
+            a->color = hsv_to_rgb(a->hue, a->sat, a->val);
+        }
+    }
 }
 
 static void layer_thumb(App *a, uint32_t *buf, int x, int y, int li)
@@ -277,7 +297,7 @@ static void layer_thumb(App *a, uint32_t *buf, int x, int y, int li)
     Layer *l = &a->layers[li];
     for (int ty = 0; ty < 18; ty++)
         for (int tx = 0; tx < 24; tx++) {
-            uint32_t bg = ((tx >> 2) ^ (ty >> 2)) & 1 ? 0x56526AU : 0x45415AU;
+            uint32_t bg = ((tx >> 2) ^ (ty >> 2)) & 1 ? 0xEAE8EFU : 0xD8D5E0U;
             uint32_t p = l->px[(ty * 13 + 6) * CW + tx * 13 + 6];
             buf[(y + ty) * CW + x + tx] = (p >> 24) ? px_over(bg, p) : bg;
         }
@@ -295,7 +315,7 @@ static void tab_layers(Ctx *c)
         int y = 24 + row * rh;
         int ind = l->clip && li > 0 ? 12 : 0;   // clipped layers are indented under their base
         if (c->mode == MODE_DRAW) {
-            d_rect(c->buf, CW, CH, 2, y, 316, rh - 1, li == a->cur ? 0x4B3F3AU : C_PANEL);
+            d_rect(c->buf, CW, CH, 2, y, 316, rh - 1, li == a->cur ? 0xFBE1ECU : C_PANEL);
             if (li == a->cur) d_rect(c->buf, CW, CH, 2, y, 3, rh - 1, C_ACCENT);
             if (ind) d_text(c->buf, CW, CH, 30, y + 6, "~", C_ACC2);
             layer_thumb(a, c->buf, 30 + ind, y, li);
@@ -406,11 +426,11 @@ static void tab_motion(Ctx *c)
     }
 }
 
-static void tab_filter(Ctx *c)
+static void tab_effects(Ctx *c)
 {
     App *a = c->a;
     char s[48];
-    snprintf(s, sizeof s, "APPLY TO LAYER %d: %s", a->cur + 1, a->layers[a->cur].name);
+    snprintf(s, sizeof s, "FILTERS FOR LAYER %d: %s", a->cur + 1, a->layers[a->cur].name);
     label(c, 6, 27, s, C_ACC2);
     for (int f = 0; f < F_COUNT; f++) {
         int row = f / 4, col = f % 4;
@@ -436,44 +456,88 @@ static void tab_filter(Ctx *c)
     label(c, 8, 160, desc[a->filter][0], C_TEXT);
     label(c, 8, 172, desc[a->filter][1], C_DIM);
     label(c, 8, 196, "FILTERS CHANGE THE PAINTING ON THIS LAYER.", C_DIM);
-    label(c, 8, 208, "PRESS L TO UNDO IF YOU DON'T LIKE IT.", C_DIM);
+    label(c, 8, 208, "TAP UNDO (OR PRESS R) IF YOU DON'T LIKE IT.", C_DIM);
 }
 
-static void tab_file(Ctx *c)
+static void help_panel(Ctx *c)
 {
     App *a = c->a;
-    char s[24];
-    label(c, 6, 33, "SAVE", C_TEXT);
-    label(c, 6, 61, "LOAD", C_TEXT);
+    KeyMap k = keymap(a);
+    if (c->mode == MODE_HIT) {
+        if (!c->consumed && c->pressed) { c->consumed = true; a->show_help = false; }
+        return;
+    }
+    char h[9][56];
+    snprintf(h[0], sizeof h[0], "%s  TAP: MENU  /  HOLD: PEEK AT MENU", k.n_menu);
+    snprintf(h[1], sizeof h[1], "%s  UNDO   (REDO IS IN THE MENU BAR)", k.n_undo);
+    snprintf(h[2], sizeof h[2], "CIRCLE PAD < >   CHANGE LAYER");
+    snprintf(h[3], sizeof h[3], "CIRCLE PAD ^ ~   ZOOM IN / OUT");
+    snprintf(h[4], sizeof h[4], "HOLD %s + DRAG     HAND: MOVE AROUND", k.n_pan);
+    snprintf(h[5], sizeof h[5], "HOLD %s%s + TOUCH  PICK A COLOUR", k.n_pick, a->lefty ? "" : " (OR Y)");
+    snprintf(h[6], sizeof h[6], "%s   CHANGE BRUSH", k.n_tools);
+    snprintf(h[7], sizeof h[7], "SELECT  MOTION ON / OFF");
+    snprintf(h[8], sizeof h[8], "START   SAVE AND QUIT");
+    d_rect(c->buf, CW, CH, 4, 24, 312, 212, C_PANEL);
+    d_text(c->buf, CW, CH, 12, 32, a->lefty ? "CONTROLS (LEFT-HANDED)" : "CONTROLS", C_ACCENT);
+    for (int i = 0; i < 9; i++) d_text(c->buf, CW, CH, 12, 50 + i * 18, h[i], i & 1 ? C_DIM : C_TEXT);
+    d_text(c->buf, CW, CH, 196, 222, "TAP TO CLOSE", C_DIM);
+    d_text(c->buf, CW, CH, 12, 222, "V" APP_VERSION, C_DIM);
+}
+
+static void tab_gallery(Ctx *c)
+{
+    App *a = c->a;
+    if (a->show_help) { help_panel(c); return; }
+    if (!a->thumbs_valid) {
+        for (int i = 1; i <= SAVE_SLOTS; i++) a->thumb_has[i] = load_thumb(a, i, a->thumbs[i]);
+        a->thumbs_valid = true;
+    }
+    // 8 slots, 4 x 2
     for (int i = 1; i <= SAVE_SLOTS; i++) {
+        int x = 4 + ((i - 1) % 4) * 79, y = 25 + ((i - 1) / 4) * 62;
         bool used = slot_exists(a, i);
-        snprintf(s, sizeof s, used ? "SLOT %d *" : "SLOT %d", i);
-        if (used ? button_confirm(c, 500 + i, 44 + (i - 1) * 92, 26, 88, 22, s)
-                 : button(c, 500 + i, 44 + (i - 1) * 92, 26, 88, 22, s, false)) {
-            app_toast(a, save_drawing(a, i) ? "Saved!" : "Save failed (SD card?)");
-        }
-        snprintf(s, sizeof s, "SLOT %d", i);
-        if (button_confirm(c, 510 + i, 44 + (i - 1) * 92, 54, 88, 22, used ? s : "EMPTY")) {
-            if (!used) app_toast(a, "That slot is empty");
-            else app_toast(a, load_drawing(a, i) ? "Loaded" : "Load failed");
+        if (c->mode == MODE_DRAW) {
+            if (used && a->thumb_has[i]) {
+                for (int ty = 0; ty < THH; ty++) memcpy(c->buf + (y + ty) * CW + x, a->thumbs[i] + ty * THW, THW * 4);
+            } else {
+                d_rect(c->buf, CW, CH, x, y, THW, THH, used ? C_LINE : C_PANEL);
+                d_text(c->buf, CW, CH, x + (THW - d_text_w(used ? "SAVED" : "EMPTY")) / 2, y + 24, used ? "SAVED" : "EMPTY", C_DIM);
+            }
+            bool sel = a->gal_sel == i;
+            d_frame(c->buf, CW, CH, x - 1, y - 1, THW + 2, THH + 2, sel ? C_ACCENT : C_PANEL);
+            if (sel) d_frame(c->buf, CW, CH, x - 2, y - 2, THW + 4, THH + 4, C_ACCENT);
+            char s[12]; snprintf(s, sizeof s, "%d", i);
+            d_rect(c->buf, CW, CH, x, y, 9, 10, sel ? C_ACCENT : C_BG);
+            d_text(c->buf, CW, CH, x + 2, y + 2, s, sel ? C_BG : C_TEXT);
+        } else if (!c->consumed && c->pressed && inside(c->tx, c->ty, x, y, THW, THH)) {
+            c->consumed = true;
+            a->gal_sel = i;
+            a->confirm_id = -1;
         }
     }
-    if (button(c, 520, 4, 84, 154, 24, "EXPORT PICTURE", false)) {
+    int i = a->gal_sel;
+    bool used = slot_exists(a, i);
+    char s[24];
+    int y = 152;
+    snprintf(s, sizeof s, "OPEN %d", i);
+    if (used ? button_confirm(c, 510, 4, y, 102, 24, s) : button(c, 510, 4, y, 102, 24, "(EMPTY)", false)) {
+        if (used) app_toast(a, load_drawing(a, i) ? "Opened" : "Could not open");
+    }
+    snprintf(s, sizeof s, "SAVE TO %d", i);
+    if (used ? button_confirm(c, 511, 109, y, 102, 24, s) : button(c, 511, 109, y, 102, 24, s, false))
+        app_toast(a, save_drawing(a, i) ? "Saved!" : "Save failed (SD card?)");
+    if (button(c, 520, 214, y, 102, 24, "EXPORT BMP", false)) {
         char name[64];
-        if (export_bmp(a, name, sizeof name)) {
-            char msg[80]; snprintf(msg, sizeof msg, "Saved %s", name); app_toast(a, msg);
-        } else app_toast(a, "Export failed");
+        if (export_bmp(a, name, sizeof name)) { char msg[80]; snprintf(msg, sizeof msg, "Saved %s", name); app_toast(a, msg); }
+        else app_toast(a, "Export failed");
     }
-    if (button(c, 521, 162, 84, 154, 24, "PAPER = MAIN COL", false)) {
-        a->paper = a->color;
-        canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
-    }
-    if (button_confirm(c, 522, 4, 112, 154, 24, "NEW DRAWING")) {
+    y += 28;
+    if (button_confirm(c, 522, 4, y, 102, 24, "NEW DRAWING")) {
         static const char *names[4] = {"SKY", "FAR", "NEAR", "FRONT"};
         static const int depths[4] = {9, 5, 1, -3};
-        for (int i = 0; i < MAX_LAYERS; i++) {
-            memset(a->layers[i].px, 0, CW * CH * 4);
-            layer_defaults(&a->layers[i], i < 4 ? names[i] : "LAYER", i < 4 ? depths[i] : 0);
+        for (int k = 0; k < MAX_LAYERS; k++) {
+            memset(a->layers[k].px, 0, CW * CH * 4);
+            layer_defaults(&a->layers[k], k < 4 ? names[k] : "LAYER", k < 4 ? depths[k] : 0);
         }
         a->nlayers = 4;
         a->cur = 2;
@@ -483,43 +547,63 @@ static void tab_file(Ctx *c)
         canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
         app_toast(a, "New drawing");
     }
-    if (button(c, 523, 162, 112, 154, 24, a->solo ? "SHOW ALL LAYERS" : "SOLO THIS LAYER", a->solo)) {
+    if (button(c, 521, 109, y, 102, 24, "PAPER = COLOUR", false)) {
+        a->paper = a->color;
+        canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
+    }
+    if (button(c, 523, 214, y, 102, 24, a->solo ? "SHOW ALL" : "SOLO LAYER", a->solo)) {
         a->solo = !a->solo;
         canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
     }
-    if (button(c, 524, 4, 140, 154, 24, a->lefty ? "LEFT-HANDED: ON" : "LEFT-HANDED: OFF", a->lefty)) {
+    y += 28;
+    if (button(c, 524, 4, y, 154, 24, a->lefty ? "LEFT-HANDED: ON" : "LEFT-HANDED: OFF", a->lefty)) {
         a->lefty = !a->lefty;
         settings_save(a);
         app_toast(a, a->lefty ? "Left-handed controls" : "Right-handed controls");
     }
-
-    KeyMap k = keymap(a);
-    char h[6][56];
-    snprintf(h[0], sizeof h[0], "%s: MENU (TAP OR HOLD)  %s: UNDO  %s: REDO", k.n_menu, k.n_undo, k.n_redo);
-    snprintf(h[1], sizeof h[1], "CIRCLE PAD < >  LAYER     ^ ~  ZOOM");
-    snprintf(h[2], sizeof h[2], "HOLD %s + DRAG   MOVE THE CANVAS", k.n_pan);
-    snprintf(h[3], sizeof h[3], "HOLD %s + DRAG   BRUSH SIZE", k.n_size);
-    snprintf(h[4], sizeof h[4], "HOLD %s%s + TOUCH  PICK A COLOUR", k.n_pick, a->lefty ? "" : " OR Y");
-    snprintf(h[5], sizeof h[5], "SELECT: MOTION ON/OFF   START: SAVE + QUIT");
-    for (int i = 0; i < 6; i++) label(c, 6, 172 + i * 10, h[i], i & 1 ? C_DIM : 0xC9C4D6U);
-    label(c, 166, 149, "V" APP_VERSION, 0x5A556BU);
-    if (c->mode == MODE_DRAW) d_text(c->buf, CW, CH, 248, 149, "*=IN USE", 0x5A556BU);
+    if (button(c, 525, 162, y, 154, 24, "CONTROLS", false)) a->show_help = true;
 }
+
+static uint32_t page_tmp[CW * CH];
+#define PAGE_SHIFT 20
 
 static void layout(Ctx *c)
 {
     App *a = c->a;
-    static const char *tabs[TAB_COUNT] = {"BRUSH", "COLOUR", "LAYERS", "MOTION", "FILTER", "FILE"};
-    for (int t = 0; t < TAB_COUNT; t++)
-        if (button(c, 10 + t, t * 53 + (t > 3), 0, 52, 21, tabs[t], a->tab == t)) a->tab = t;
-    switch (a->tab) {
-    case TAB_BRUSH: tab_brush(c); break;
-    case TAB_COLOUR: tab_colour(c); break;
-    case TAB_LAYERS: tab_layers(c); break;
-    case TAB_MOTION: tab_motion(c); break;
-    case TAB_FILTER: tab_filter(c); break;
-    case TAB_FILE: tab_file(c); break;
+    if (a->tab == TAB_PAINT) {
+        tab_paint(c);
+    } else {
+        // the other pages are drawn as before, shifted up into a floating panel
+        if (c->mode == MODE_DRAW) {
+            d_round(c->buf, CW, CH, 2, 2, CW - 4, 213, 8, C_BG, 245);
+            for (int y = 0; y < CH; y++)
+                memcpy(page_tmp + y * CW, y >= PAGE_SHIFT ? c->buf + (y - PAGE_SHIFT) * CW : c->buf, CW * 4);
+            Ctx p = *c; p.buf = page_tmp;
+            switch (a->tab) {
+            case TAB_LAYERS: tab_layers(&p); break;
+            case TAB_MOTION: tab_motion(&p); break;
+            case TAB_EFFECTS: tab_effects(&p); break;
+            case TAB_GALLERY: tab_gallery(&p); break;
+            }
+            for (int y = 2; y < 215; y++) memcpy(c->buf + y * CW + 2, page_tmp + (y + PAGE_SHIFT) * CW + 2, (CW - 4) * 4);
+        } else if (c->ty < 216 || !c->pressed) {
+            Ctx p = *c; p.ty += PAGE_SHIFT;
+            switch (a->tab) {
+            case TAB_LAYERS: tab_layers(&p); break;
+            case TAB_MOTION: tab_motion(&p); break;
+            case TAB_EFFECTS: tab_effects(&p); break;
+            case TAB_GALLERY: tab_gallery(&p); break;
+            }
+            c->consumed = p.consumed;
+        }
     }
+    // tab bar along the bottom, with a back arrow and help, like Colors! 3D
+    static const char *tabs[TAB_COUNT] = {"PAINT", "LAYERS", "MOTION", "EFFECTS", "GALLERY"};
+    if (c->mode == MODE_DRAW) d_round(c->buf, CW, CH, 0, 217, CW, 23, 6, C_BG, 250);
+    for (int t = 0; t < TAB_COUNT; t++)
+        if (button(c, 10 + t, 24 + t * 55, 219, 53, 19, tabs[t], a->tab == t)) { a->tab = t; a->show_help = false; }
+    if (button(c, 9, 2, 219, 20, 19, "<", false)) { a->menu = false; a->menu_by_press = false; canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1); }
+    if (button(c, 18, 300, 219, 18, 19, "?", a->show_help)) { a->tab = TAB_GALLERY; a->show_help = !a->show_help; }
 }
 
 // ------------------------------------------------------------ controls (Colors!-style)
@@ -549,36 +633,63 @@ static void zoom_set(App *a, float z)
 static void zoom_step(App *a, int dir)
 {
     int i = 0;
-    while (i < NZOOM - 1 && zoom_steps[i] < a->zoom - 0.01f) i++;   // current (or next larger) step
-    if (dir > 0) i = zoom_steps[i] > a->zoom + 0.01f ? i : i + 1;
+    float cur = a->zoom_target;
+    while (i < NZOOM - 1 && zoom_steps[i] < cur - 0.01f) i++;   // current (or next larger) step
+    if (dir > 0) i = zoom_steps[i] > cur + 0.01f ? i : i + 1;
     else i = i - 1;
     i = clampi(i, 0, NZOOM - 1);
-    zoom_set(a, zoom_steps[i]);
-    char s[24];
-    snprintf(s, sizeof s, i == 0 ? "Zoom 1X (whole picture)" : "Zoom %.1fX", zoom_steps[i]);
-    app_toast(a, s);
+    a->zoom_target = zoom_steps[i];          // glides there over a few frames
+    a->zoom_flash_until = a->now_ms + 1000;
 }
 
 void ui_draw_canvas_overlay(App *a, uint32_t *out)
 {
     char s[48];
     KeyMap k = keymap(a);
-    if (a->zoom > 1.001f) {
-        snprintf(s, sizeof s, "%.1fX", a->zoom);
-        d_blend_rect(out, CW, CH, 0, CH - 13, d_text_w(s) + 8, 13, C_BG, 170);
-        d_text(out, CW, CH, 4, CH - 10, s, C_TEXT);
+    // zoom badge, like Colors' "100%"
+    if (a->now_ms < a->zoom_flash_until) {
+        snprintf(s, sizeof s, "%d%%", (int)lroundf(a->zoom_target * 100));
+        int w = d_text_w(s) + 16;
+        int by = a->now_ms < a->layer_flash_until ? 30 : 6;
+        d_round(out, CW, CH, (CW - w) / 2, by, w, 17, 8, 0xFFFFFF, 240);
+        d_text(out, CW, CH, (CW - w) / 2 + 8, by + 5, s, C_TEXT);
     }
-    if (a->prev_held & k.pan) {
-        snprintf(s, sizeof s, a->zoom > 1.001f ? "MOVE: DRAG THE CANVAS" : "ZOOM IN FIRST (CIRCLE PAD ^)");
-        d_blend_rect(out, CW, CH, 0, 0, d_text_w(s) + 8, 13, C_BG, 200);
-        d_text(out, CW, CH, 4, 3, s, C_ACCENT);
-    } else if (a->prev_held & k.size) {
-        snprintf(s, sizeof s, "SIZE %d: DRAG UP / DOWN", a->bs.size[a->tool]);
-        d_blend_rect(out, CW, CH, 0, 0, d_text_w(s) + 8, 13, C_BG, 200);
-        d_text(out, CW, CH, 4, 3, s, C_ACCENT);
-        int r = (int)(a->bs.size[a->tool] * 0.5f * a->zoom + 0.5f);
-        d_circle(out, CW, CH, CW / 2, CH / 2, r < 1 ? 1 : r, 0x000000, false);
-        d_circle(out, CW, CH, CW / 2, CH / 2, r + 1, 0xFFFFFF, false);
+    // layer squares after switching layers (current one is hollow)
+    if (a->now_ms < a->layer_flash_until) {
+        int n = a->nlayers, sw = 22, gap = 14, tw = n * sw + (n - 1) * gap;
+        for (int i = 0; i < n; i++) {
+            int x = (CW - tw) / 2 + i * (sw + gap), y = 8;
+            if (i == a->cur) {
+                d_rect(out, CW, CH, x, y, sw, 16, 0xFFFFFF);
+                d_frame(out, CW, CH, x, y, sw, 16, C_ACCENT);
+                d_frame(out, CW, CH, x + 1, y + 1, sw - 2, 14, C_ACCENT);
+            } else d_rect(out, CW, CH, x, y, sw, 16, a->layers[i].visible ? 0xF29AC6U : 0xF6D3E5U);
+        }
+    }
+    // colour picker loupe: top half = colour under the stylus, bottom half = previous colour
+    if (a->picking && a->touch_prev) {
+        int cx = a->last_tx, cy = a->last_ty;
+        for (int y = -30; y <= 30; y++)
+            for (int x = -30; x <= 30; x++) {
+                int d2 = x * x + y * y;
+                int X = cx + x, Y = cy + y;
+                if (X < 0 || Y < 0 || X >= CW || Y >= CH) continue;
+                if (d2 <= 30 * 30 && d2 >= 21 * 21) out[Y * CW + X] = y < 0 ? a->color : a->pick_prev;
+                else if ((d2 < 21 * 21 && d2 >= 18 * 18) || (d2 > 30 * 30 && d2 <= 32 * 32)) out[Y * CW + X] = 0xFFFFFF;
+            }
+    }
+    // hand
+    if ((a->prev_held & k.pan) && !a->menu) {
+        const char *hint = a->zoom > 1.001f ? "HAND" : "ZOOM IN FIRST";
+        int w = d_text_w(hint) + 14;
+        d_round(out, CW, CH, 4, 4, w, 15, 7, 0xFFFFFF, 230);
+        d_text(out, CW, CH, 11, 8, hint, C_ACC2);
+    }
+    if (a->zoom > 1.001f && a->now_ms >= a->zoom_flash_until) {
+        snprintf(s, sizeof s, "%d%%", (int)lroundf(a->zoom * 100));
+        int w = d_text_w(s) + 10;
+        d_round(out, CW, CH, 3, CH - 16, w, 13, 6, 0xFFFFFF, 200);
+        d_text(out, CW, CH, 8, CH - 13, s, C_DIM);
     }
 }
 
@@ -605,6 +716,8 @@ void ui_update(App *a, const Input *in)
     bool released = !in->touch && a->touch_prev;
     a->touch_prev = in->touch;
     uint32_t let_go = a->prev_held & ~in->held;
+    if (in->touch) { a->last_tx = in->tx; a->last_ty = in->ty; }
+    a->cursor_on = false;
     a->prev_held = in->held;
     KeyMap k = keymap(a);
 
@@ -622,7 +735,6 @@ void ui_update(App *a, const Input *in)
 
     if (!a->menu || !(in->down & K_B)) {
         if (in->down & k.undo) undo_do(a);
-        if (!a->menu && (in->down & k.redo)) redo_do(a);
     }
     if (in->down & K_SELECT) { a->playing = !a->playing; app_toast(a, a->playing ? "Motion on" : "Motion paused"); }
 
@@ -633,14 +745,23 @@ void ui_update(App *a, const Input *in)
         if (in->repeat & K_PLEFT) dl = -1;
         if (dl) {
             a->cur = clampi(a->cur + dl, 0, a->nlayers - 1);
-            char s[32]; snprintf(s, sizeof s, "Layer %d: %s", a->cur + 1, a->layers[a->cur].name); app_toast(a, s);
+            a->layer_flash_until = a->now_ms + 1200;
             canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
         }
         if (in->repeat & K_PUP) zoom_step(a, +1);
         if (in->repeat & K_PDOWN) zoom_step(a, -1);
-        if (in->down & K_ZL) a->tool = (a->tool + T_COUNT - 1) % T_COUNT;
-        if (in->down & K_ZR) a->tool = (a->tool + 1) % T_COUNT;
-        if (in->down & (K_ZL | K_ZR)) app_toast(a, tool_names[a->tool]);
+        // change brush: D-pad up/down (menu closed), or ZL/ZR
+        uint32_t tp = K_ZL | (a->menu ? 0 : k.tprev), tn = K_ZR | (a->menu ? 0 : k.tnext);
+        if (in->repeat & tp) a->tool = (a->tool + T_COUNT - 1) % T_COUNT;
+        if (in->repeat & tn) a->tool = (a->tool + 1) % T_COUNT;
+        if (in->repeat & (tp | tn)) app_toast(a, tool_names[a->tool]);
+    }
+    // zoom glides toward its target, keeping the middle of the view still
+    if (fabsf(a->zoom - a->zoom_target) > 0.001f) {
+        float k2 = clampf((float)a->dt * 14.0f, 0.05f, 1.0f);
+        float z = a->zoom + (a->zoom_target - a->zoom) * k2;
+        if (fabsf(z - a->zoom_target) < 0.01f) z = a->zoom_target;
+        zoom_set(a, z);
     }
     // C-stick (New 3DS): smooth scrolling while zoomed in
     if (a->zoom > 1.001f) {
@@ -651,7 +772,9 @@ void ui_update(App *a, const Input *in)
             view_clamp(a);
         }
     }
+    bool was_picking = a->picking;
     a->picking = (in->held & k.pick) || (!a->lefty && (in->held & K_Y));
+    if (a->picking && (!was_picking || pressed)) a->pick_prev = a->color;
 
     if (a->menu) {
         Ctx c = {a, NULL, MODE_HIT, in->tx, in->ty, pressed, in->touch, false};
@@ -669,12 +792,10 @@ void ui_update(App *a, const Input *in)
         if (in->touch) pick_colour(a, (int)cxf, (int)cyf);
         return;
     }
-    // hold a button and use the stylus: move the canvas, or size the brush
+    // hold the hand button and drag to move the canvas
     if (pressed && !a->stroking) {
         if (in->held & k.pan) {
             a->zgrab = 2; a->zt0x = (float)in->tx; a->zt0y = (float)in->ty; a->zv0x = a->vx; a->zv0y = a->vy;
-        } else if (in->held & k.size) {
-            a->zgrab = 3; a->zt0y = (float)in->ty; a->size0 = a->bs.size[a->tool];
         }
     }
     if (a->zgrab) {
@@ -682,8 +803,6 @@ void ui_update(App *a, const Input *in)
             a->vx = a->zv0x - (in->tx - a->zt0x) / a->zoom;
             a->vy = a->zv0y - (in->ty - a->zt0y) / a->zoom;
             view_clamp(a);
-        } else if (in->touch && a->zgrab == 3) {
-            a->bs.size[a->tool] = clampi(a->size0 + (int)((a->zt0y - in->ty) / 4), 1, 40);
         }
         if (!in->touch) a->zgrab = 0;
         return;
@@ -691,11 +810,11 @@ void ui_update(App *a, const Input *in)
     if (pressed) stroke_begin(a, cxf, cyf);
     else if (in->touch) stroke_move(a, cxf, cyf);
     else if (released) stroke_end(a);
+    if (in->touch) { a->cursor_on = true; a->cur_cx = cxf; a->cur_cy = cyf; }
 }
 
 void ui_draw(App *a, uint32_t *out)
 {
-    d_rect(out, CW, CH, 0, 0, CW, CH, C_BG);
     Ctx c = {a, out, MODE_DRAW, 0, 0, false, false, false};
     layout(&c);
 }
@@ -709,25 +828,32 @@ void ui_draw_top_hud(App *a, uint32_t *out)
         Layer *l = &a->layers[i];
         int y = 6 + (a->nlayers - 1 - i) * 29;
         bool cur = i == a->cur;
-        uint32_t bg = cur ? C_ACCENT : (l->visible ? 0x3A3649U : 0x2A2833U);
+        uint32_t bg = l->visible ? 0xF29AC6U : 0x5A4A55U;
         d_rect(out, TOPW, TOPH, 6, y, 28, 24, bg);
+        if (cur) { d_rect(out, TOPW, TOPH, 9, y + 3, 22, 18, 0xFFFFFFU); }
         char s[12]; snprintf(s, sizeof s, "%d", i + 1);
-        d_text(out, TOPW, TOPH, 18, y + 4, s, cur ? 0x23212DU : (l->visible ? C_TEXT : C_DIM));
-        if (l->scroll || l->wave || l->nemit) d_rect(out, TOPW, TOPH, 10, y + 16, 20, 2, cur ? 0x23212DU : C_ACC2);
-        if (l->clip && i > 0) d_text(out, TOPW, TOPH, 8, y + 4, "~", cur ? 0x23212DU : C_ACC2);
+        d_text(out, TOPW, TOPH, 18, y + 8, s, cur ? C_ACCENT : 0xFFFFFFU);
+        if (l->scroll || l->wave || l->nemit) d_rect(out, TOPW, TOPH, 10, y + 19, 20, 2, cur ? C_ACCENT : 0xFFFFFFU);
+        if (l->clip && i > 0) d_text(out, TOPW, TOPH, 10, y + 8, "~", cur ? C_ACCENT : 0xFFFFFFU);
     }
     // tool, size and colour on the right
     int x = TOPW - WIN_X + 4;
-    d_text(out, TOPW, TOPH, x, 30, tool_names[a->tool], C_TEXT);
+    d_text(out, TOPW, TOPH, x, 30, tool_names[a->tool], 0xEDE9F5U);
     char s[8]; snprintf(s, sizeof s, "%d", a->bs.size[a->tool]);
-    d_text(out, TOPW, TOPH, x, 42, s, C_DIM);
+    d_text(out, TOPW, TOPH, x, 42, s, 0x8F8AA0U);
     d_rect(out, TOPW, TOPH, x, 56, 30, 22, a->color);
     d_frame(out, TOPW, TOPH, x, 56, 30, 22, 0x55506AU);
-    d_text(out, TOPW, TOPH, x + 10, 200, a->playing ? "}" : "{", a->playing ? C_ACCENT : C_DIM);
+    d_text(out, TOPW, TOPH, x + 10, 200, a->playing ? "}" : "{", a->playing ? C_ACCENT : 0x8F8AA0U);
     if (a->picking) d_text(out, TOPW, TOPH, x, 90, "PICK", C_ACCENT);
+    // brush outline where the stylus is, like Colors! 3D
+    if (a->cursor_on && a->tool != T_FILL && a->tool != T_GRAD) {
+        int r = a->tool == T_FX ? 4 : (int)(a->bs.size[a->tool] * 0.5f + 0.5f);
+        int bx = WIN_X + (int)a->cur_cx, by = (int)a->cur_cy;
+        d_circle(out, TOPW, TOPH, bx, by, r < 2 ? 2 : r, 0x333333U, false);
+    }
     if (a->zoom > 1.001f) {
         char z[12]; snprintf(z, sizeof z, "%.1fX", a->zoom);
-        d_text(out, TOPW, TOPH, x, 110, z, C_ACC2);
+        d_text(out, TOPW, TOPH, x, 110, z, 0x7FC8F8U);
         // outline of the area the touch screen is showing (doesn't cover the painting)
         int bx = WIN_X + (int)a->vx, by = (int)a->vy;
         int bw = (int)(CW / a->zoom + 0.5f), bh = (int)(CH / a->zoom + 0.5f);

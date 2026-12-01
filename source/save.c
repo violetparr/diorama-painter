@@ -65,7 +65,33 @@ bool save_drawing(App *a, int slot)
     if (fclose(f) != 0) ok = false;
     if (!ok) { remove(tmp); return false; }
     remove(p);
-    return rename(tmp, p) == 0;
+    if (rename(tmp, p) != 0) return false;
+    if (slot > 0) {                       // small preview picture for the gallery
+        char tp[200];
+        snprintf(tp, sizeof tp, "%s/slot%d.thm", a->base_path, slot);
+        FILE *t = fopen(tp, "wb");
+        if (t) {
+            static uint32_t th[THW * THH];
+            for (int y = 0; y < THH; y++)
+                for (int x = 0; x < THW; x++)
+                    th[y * THW + x] = composite_pixel(a, x * CW / THW + 2, y * CH / THH + 2);
+            fwrite(th, 4, THW * THH, t);
+            fclose(t);
+        }
+        a->thumbs_valid = false;
+    }
+    return true;
+}
+
+bool load_thumb(App *a, int slot, uint32_t *out)
+{
+    char tp[200];
+    snprintf(tp, sizeof tp, "%s/slot%d.thm", a->base_path, slot);
+    FILE *t = fopen(tp, "rb");
+    if (!t) return false;
+    bool ok = fread(out, 4, THW * THH, t) == THW * THH;
+    fclose(t);
+    return ok;
 }
 
 bool load_drawing(App *a, int slot)
