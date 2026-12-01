@@ -5,7 +5,7 @@
 #include <stdlib.h>
 
 #define MAGIC 0x524F4944u   // "DIOR"
-#define FILE_VERSION 2   // v2: layer count, clipping, effect emitters (v1 files still load)
+#define FILE_VERSION 3   // v2: layer count, clipping, effect emitters; v3: blend modes (older files still load)
 
 static void slot_path(App *a, int slot, char *out, size_t n)
 {
@@ -42,7 +42,7 @@ bool save_drawing(App *a, int slot)
         ok = fwrite(l->name, sizeof l->name, 1, f) == 1 &&
              w32(f, l->visible) && w32(f, l->opacity) && w32(f, l->depth) && w32(f, l->scroll) &&
              w32(f, l->wave) && w32(f, l->wave_amt) && w32(f, l->wave_speed) && w32(f, l->wave_size) &&
-             w32(f, l->clip) && w32(f, l->nemit);
+             w32(f, l->clip) && w32(f, l->nemit) && w32(f, l->blend);
         for (int k = 0; ok && k < l->nemit; k++) {
             const Emitter *e = &l->emit[k];
             ok = w32(f, e->x) && w32(f, e->y) && w32(f, e->type | (e->size << 8) | (e->amount << 16)) &&
@@ -101,7 +101,7 @@ bool load_drawing(App *a, int slot)
     FILE *f = fopen(p, "rb");
     if (!f) return false;
     int32_t magic, ver, paper, cur, nl, col, col2;
-    bool ok = r32(f, &magic) && magic == (int32_t)MAGIC && r32(f, &ver) && (ver == 1 || ver == 2) &&
+    bool ok = r32(f, &magic) && magic == (int32_t)MAGIC && r32(f, &ver) && ver >= 1 && ver <= 3 &&
               r32(f, &paper) && r32(f, &cur) && r32(f, &nl) && nl >= 1 && nl <= MAX_LAYERS &&
               r32(f, &col) && r32(f, &col2);
     if (!ok) { fclose(f); return false; }
@@ -114,12 +114,13 @@ bool load_drawing(App *a, int slot)
     for (int i = 0; ok && i < nl; i++) {
         Layer *l = &tmp[i];
         memset(l, 0, sizeof *l);
-        int32_t v[10] = {0}, n;
+        int32_t v[11] = {0}, n;
         ok = fread(l->name, sizeof l->name, 1, f) == 1;
-        int nv = ver >= 2 ? 10 : 8;
+        int nv = ver >= 3 ? 11 : ver >= 2 ? 10 : 8;
         for (int k = 0; ok && k < nv; k++) ok = r32(f, &v[k]);
         if (ok && ver >= 2) {
             l->clip = v[8] != 0 && i > 0;
+            l->blend = clampi(v[10], 0, B_COUNT - 1);
             l->nemit = clampi(v[9], 0, MAX_EMIT);
             if (v[9] != l->nemit) ok = false;
             for (int k = 0; ok && k < l->nemit; k++) {
@@ -225,8 +226,8 @@ void settings_save(App *a)
     snprintf(p, sizeof p, "%s/settings.dat", a->base_path);
     FILE *f = fopen(p, "wb");
     if (!f) return;
-    uint8_t b[4] = {'D', 'S', 1, a->lefty ? 1 : 0};
-    fwrite(b, 1, 4, f);
+    uint8_t b[5] = {'D', 'S', 2, a->lefty ? 1 : 0, a->dark ? 1 : 0};
+    fwrite(b, 1, 5, f);
     fclose(f);
 }
 
@@ -236,7 +237,9 @@ void settings_load(App *a)
     snprintf(p, sizeof p, "%s/settings.dat", a->base_path);
     FILE *f = fopen(p, "rb");
     if (!f) return;
-    uint8_t b[4] = {0};
-    if (fread(b, 1, 4, f) == 4 && b[0] == 'D' && b[1] == 'S') a->lefty = b[3] != 0;
+    uint8_t b[5] = {0};
+    size_t n = fread(b, 1, 5, f);
+    if (n >= 4 && b[0] == 'D' && b[1] == 'S') a->lefty = b[3] != 0;
+    if (n >= 5 && b[0] == 'D' && b[1] == 'S') a->dark = b[4] != 0;
     fclose(f);
 }

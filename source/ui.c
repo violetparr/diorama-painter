@@ -5,17 +5,27 @@
 #include <stdlib.h>
 #include <math.h>
 
-// theme
-// light, rounded look like Colors! 3D
-#define C_BG     0xF6F5F9U    // panels
-#define C_PANEL  0xE9E7EFU    // inner panels / rows
-#define C_PANEL2 0xE1DEE8U    // buttons
-#define C_TEXT   0x2B2834U
-#define C_DIM    0x8A8597U
-#define C_ACCENT 0xE8649BU    // pink
-#define C_ACC2   0x3D86D6U    // blue
-#define C_LINE   0xC9C5D3U
-#define C_OFF    0xB3AEC0U
+// theme: soft and rounded like Colors! 3D, with a gentle light mode and a dark mode
+typedef struct {
+    uint32_t bg, panel, button, text, dim, accent, acc2, line, off, rowsel, warn, shadow;
+} Theme;
+static const Theme TH_LIGHT = {
+    0xEFECF4, 0xE5E1EC, 0xFBFAFD, 0x3E3a4A, 0x8E889C, 0xE97DAA, 0x6B8ED6, 0xD6D1DF, 0xBFB9CA, 0xF7DDE9, 0xD86A6A, 0xD3CEDC,
+};
+static const Theme TH_DARK = {
+    0x2B2834, 0x35313F, 0x433E50, 0xE9E5F1, 0x9D97AC, 0xEE8DB7, 0x8AA9EE, 0x4F4961, 0x5F5972, 0x55394C, 0xC85E66, 0x1F1D26,
+};
+static const Theme *th = &TH_LIGHT;
+static void theme_set(const App *a) { th = a->dark ? &TH_DARK : &TH_LIGHT; }
+#define C_BG     (th->bg)
+#define C_PANEL  (th->panel)
+#define C_PANEL2 (th->button)
+#define C_TEXT   (th->text)
+#define C_DIM    (th->dim)
+#define C_ACCENT (th->accent)
+#define C_ACC2   (th->acc2)
+#define C_LINE   (th->line)
+#define C_OFF    (th->off)
 
 enum { MODE_DRAW, MODE_HIT };
 
@@ -45,12 +55,13 @@ static bool button(Ctx *c, int id, int x, int y, int w, int h, const char *label
     (void)id;
     if (c->mode == MODE_DRAW) {
         bool conf = c->a->confirm_id == id && c->a->now_ms < c->a->confirm_until;
-        uint32_t bg = selected ? C_ACCENT : (conf ? 0xC0444AU : C_PANEL2);
-        d_rect(c->buf, CW, CH, x, y, w, h, bg);
-        d_frame(c->buf, CW, CH, x, y, w, h, selected ? 0xC94F84U : C_LINE);
+        uint32_t bg = selected ? C_ACCENT : (conf ? th->warn : C_PANEL2);
+        int r = h >= 14 ? 5 : 3;
+        d_round(c->buf, CW, CH, x, y + 1, w, h, r, th->shadow, 256);     // soft drop shadow
+        d_round(c->buf, CW, CH, x, y, w, h, r, bg, 256);
         const char *txt = conf ? "SURE?" : label;
         int tw = d_text_w(txt);
-        d_text(c->buf, CW, CH, x + (w - tw) / 2, y + (h - 7) / 2, txt, selected ? 0xFFFFFFU : C_TEXT);
+        d_text(c->buf, CW, CH, x + (w - tw) / 2, y + (h - 7) / 2, txt, selected || conf ? 0xFFFFFFU : C_TEXT);
         return false;
     }
     if (!c->consumed && c->pressed && inside(c->tx, c->ty, x, y, w, h)) {
@@ -81,17 +92,18 @@ static bool slider(Ctx *c, int id, int x, int y, int w, const char *label, int *
     if (c->mode == MODE_DRAW) {
         uint32_t tc = enabled ? C_TEXT : C_OFF;
         d_text(c->buf, CW, CH, x + 2, y + 7, label, tc);
-        d_rect(c->buf, CW, CH, tx0, y + 9, tx1 - tx0, 3, enabled ? C_LINE : C_PANEL);
+        d_round(c->buf, CW, CH, tx0 - 2, y + 8, tx1 - tx0 + 4, 5, 2, enabled ? C_LINE : C_PANEL, 256);
         int kx = tx0 + (*val - lo) * (tx1 - tx0) / (hi - lo);
         if (lo < 0) {   // centre tick for signed sliders
             int zx = tx0 + (0 - lo) * (tx1 - tx0) / (hi - lo);
             d_rect(c->buf, CW, CH, zx, y + 6, 1, 9, C_DIM);
             int a0 = kx < zx ? kx : zx, a1 = kx < zx ? zx : kx;
-            d_rect(c->buf, CW, CH, a0, y + 9, a1 - a0, 3, enabled ? C_ACCENT : C_OFF);
+            d_rect(c->buf, CW, CH, a0, y + 8, a1 - a0, 5, enabled ? C_ACCENT : C_OFF);
         } else {
-            d_rect(c->buf, CW, CH, tx0, y + 9, kx - tx0, 3, enabled ? C_ACCENT : C_OFF);
+            d_round(c->buf, CW, CH, tx0 - 2, y + 8, kx - tx0 + 4, 5, 2, enabled ? C_ACCENT : C_OFF, 256);
         }
-        d_rect(c->buf, CW, CH, kx - 3, y + 4, 7, 13, enabled ? (c->a->active_widget == id ? 0xFFFFFFU : C_TEXT) : C_OFF);
+        d_circle(c->buf, CW, CH, kx, y + 10, 6, enabled ? 0xFFFFFFU : C_PANEL, true);
+        d_circle(c->buf, CW, CH, kx, y + 10, 6, enabled ? (c->a->active_widget == id ? C_ACCENT : C_DIM) : C_OFF, false);
         char s[16];
         snprintf(s, sizeof s, lo < 0 && *val > 0 ? "+%d" : "%d", *val);
         d_text(c->buf, CW, CH, x + w - 28, y + 7, s, tc);
@@ -117,12 +129,12 @@ static void label(Ctx *c, int x, int y, const char *s, uint32_t col)
 
 // Which button does which job (Colors! 3D style).
 // Right-handed: L = menu, R = undo, D-pad right = colour picker, D-pad left = hand,
-// D-pad up/down = change brush. Left-handed: mirrored onto R and the face buttons.
-typedef struct { uint32_t menu, undo, pan, pick, tprev, tnext; const char *n_menu, *n_undo, *n_pan, *n_pick, *n_tools; } KeyMap;
+// D-pad up/down = brush size, ZL/ZR = change brush. Left-handed: mirrored onto R and the face buttons.
+typedef struct { uint32_t menu, undo, pan, pick, sbig, ssmall; const char *n_menu, *n_undo, *n_pan, *n_pick, *n_size; } KeyMap;
 
 static KeyMap keymap(const App *a)
 {
-    if (a->lefty) return (KeyMap){K_R, K_L, K_A, K_Y, K_X, K_B, "R", "L", "A", "Y", "X/B"};
+    if (a->lefty) return (KeyMap){K_R, K_L, K_A, K_Y, K_X, K_B, "R", "L", "A", "Y", "X/B"};   // X bigger, B smaller
     return (KeyMap){K_L, K_R, K_LEFT, K_RIGHT, K_UP, K_DOWN, "L", "R", "<", ">", "^/~"};
 }
 
@@ -135,11 +147,11 @@ static bool vslider(Ctx *c, int id, int x, int y, int w, int h, const char *labe
         snprintf(s, sizeof s, "%d", *val);
         d_text(c->buf, CW, CH, x + (w - d_text_w(s)) / 2, y + 3, s, C_TEXT);
         int mx = x + w / 2;
-        d_rect(c->buf, CW, CH, mx - 1, ty0, 3, ty1 - ty0, C_LINE);
+        d_round(c->buf, CW, CH, mx - 2, ty0 - 2, 5, ty1 - ty0 + 4, 2, C_LINE, 256);
         int ky = ty1 - (*val - lo) * (ty1 - ty0) / (hi - lo);
-        d_rect(c->buf, CW, CH, mx - 1, ky, 3, ty1 - ky, C_ACCENT);
+        d_round(c->buf, CW, CH, mx - 2, ky, 5, ty1 - ky + 2, 2, C_ACCENT, 256);
         d_circle(c->buf, CW, CH, mx, ky, 7, 0xFFFFFF, true);
-        d_circle(c->buf, CW, CH, mx, ky, 7, c->a->active_widget == id ? C_ACCENT : 0x8A8597U, false);
+        d_circle(c->buf, CW, CH, mx, ky, 7, c->a->active_widget == id ? C_ACCENT : C_DIM, false);
         d_text(c->buf, CW, CH, x + (w - d_text_w(label)) / 2, y + h - 10, label, C_DIM);
         return false;
     }
@@ -295,9 +307,10 @@ static void tab_paint(Ctx *c)
 static void layer_thumb(App *a, uint32_t *buf, int x, int y, int li)
 {
     Layer *l = &a->layers[li];
+    uint32_t c1 = a->dark ? 0x4A4558U : 0xF1EFF5U, c2 = a->dark ? 0x3C3848U : 0xDDD9E4U;
     for (int ty = 0; ty < 18; ty++)
         for (int tx = 0; tx < 24; tx++) {
-            uint32_t bg = ((tx >> 2) ^ (ty >> 2)) & 1 ? 0xEAE8EFU : 0xD8D5E0U;
+            uint32_t bg = ((tx >> 2) ^ (ty >> 2)) & 1 ? c1 : c2;
             uint32_t p = l->px[(ty * 13 + 6) * CW + tx * 13 + 6];
             buf[(y + ty) * CW + x + tx] = (p >> 24) ? px_over(bg, p) : bg;
         }
@@ -305,89 +318,185 @@ static void layer_thumb(App *a, uint32_t *buf, int x, int y, int li)
 
 static void fx_reset_all(App *a) { for (int i = 0; i < MAX_PARTICLES; i++) a->parts[i].alive = 0; }
 
+// move a layer to a new place in the stack (everything in between shifts along)
+static void layer_move(App *a, int from, int to)
+{
+    if (from == to || from < 0 || to < 0 || from >= a->nlayers || to >= a->nlayers) return;
+    Layer t = a->layers[from];
+    if (from < to) for (int i = from; i < to; i++) a->layers[i] = a->layers[i + 1];
+    else for (int i = from; i > to; i--) a->layers[i] = a->layers[i - 1];
+    a->layers[to] = t;
+    a->layers[0].clip = false;
+    a->cur = to;
+    undo_forget(a); fx_reset_all(a);       // history and particles refer to layer slots
+    canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
+}
+
+#define PAGE_SHIFT_L 20   // same as PAGE_SHIFT below
+#define LROW_Y 24
+#define LROW_H 20
+
+static void layer_row(Ctx *c, int li, int x, int y, int w, bool lifted)
+{
+    App *a = c->a;
+    Layer *l = &a->layers[li];
+    int ind = l->clip && li > 0 ? 12 : 0;   // clipped layers are indented under their base
+    bool cur = li == a->cur;
+    if (lifted) d_round(c->buf, CW, CH, x + 2, y + 3, w, LROW_H - 1, 5, th->shadow, 256);
+    d_round(c->buf, CW, CH, x, y, w, LROW_H - 1, 5, cur ? th->rowsel : (lifted ? C_PANEL2 : C_PANEL), 256);
+    if (cur) d_round(c->buf, CW, CH, x, y + 3, 3, LROW_H - 7, 1, C_ACCENT, 256);
+    // eye
+    d_text(c->buf, CW, CH, x + 7, y + 6, l->visible ? "@" : "-", l->visible ? C_TEXT : C_OFF);
+    if (ind) d_text(c->buf, CW, CH, x + 28, y + 6, "~", C_ACC2);
+    layer_thumb(a, c->buf, x + 28 + ind, y, li);
+    char s[40];
+    snprintf(s, sizeof s, "%d %s", li + 1, l->name);
+    d_text(c->buf, CW, CH, x + 56 + ind, y + 2, s, l->visible ? C_TEXT : C_DIM);
+    char m[64] = "";
+    int n = 0;
+    if (ind) n = snprintf(m, sizeof m, "CLIPPED");
+    else {
+        n = snprintf(m, sizeof m, "DEPTH %+d", l->depth);
+        if (l->scroll) n += snprintf(m + n, sizeof m - n, " SLIDE");
+        if (l->wave) n += snprintf(m + n, sizeof m - n, " %s", wave_names[l->wave]);
+    }
+    if (l->nemit) snprintf(m + n, sizeof m - n, " FX");
+    d_text(c->buf, CW, CH, x + 56 + ind, y + 11, m, C_DIM);
+    // opacity and blend mode on the right
+    int rx = x + w - 5;
+    if (l->blend) { int tw = d_text_w(blend_names[l->blend]); d_text(c->buf, CW, CH, rx - tw, y + 11, blend_names[l->blend], C_ACC2); }
+    if (l->opacity < 100) { snprintf(s, sizeof s, "%d%%", l->opacity); d_text(c->buf, CW, CH, rx - d_text_w(s), y + 2, s, C_DIM); }
+    if (lifted) d_text(c->buf, CW, CH, x + w - 16, y + 2, "=", C_ACCENT);
+}
+
+static void blend_picker(Ctx *c)
+{
+    App *a = c->a;
+    Layer *l = &a->layers[a->cur];
+    static const char *hint[B_COUNT] = {
+        "JUST PAINT ON TOP", "DARKENS, LIKE INK", "LIGHTENS, LIKE LIGHT", "BRIGHT GLOW",
+        "KEEPS THE DARKER", "KEEPS THE LIGHTER", "BOOSTS CONTRAST", "INVERTS UNDERNEATH",
+    };
+    if (c->mode == MODE_DRAW) {
+        d_round(c->buf, CW, CH, 6, 28, CW - 12, 182, 8, th->shadow, 256);
+        d_round(c->buf, CW, CH, 4, 26, CW - 8, 182, 8, C_BG, 256);
+        d_text(c->buf, CW, CH, 14, 34, "BLEND MODE", C_ACCENT);
+        d_text(c->buf, CW, CH, 80, 34, "HOW THIS LAYER MIXES WITH THE ONES BELOW", C_DIM);
+    }
+    for (int b = 0; b < B_COUNT; b++) {
+        int col = b % 2, row = b / 2;
+        int x = 12 + col * 150, y = 48 + row * 39;
+        if (button(c, 350 + b, x, y, 144, 22, blend_names[b], l->blend == b)) {
+            l->blend = b;
+            a->blend_pick = false;
+            canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
+        }
+        if (c->mode == MODE_DRAW) d_text(c->buf, CW, CH, x + 4, y + 26, hint[b], C_DIM);
+    }
+    // tapping anywhere else closes it
+    if (c->mode == MODE_HIT && !c->consumed && c->pressed) { c->consumed = true; a->blend_pick = false; }
+}
+
 static void tab_layers(Ctx *c)
 {
     App *a = c->a;
-    const int rh = 20;
-    for (int row = 0; row < a->nlayers; row++) {
-        int li = a->nlayers - 1 - row;      // front layer listed first
-        Layer *l = &a->layers[li];
-        int y = 24 + row * rh;
-        int ind = l->clip && li > 0 ? 12 : 0;   // clipped layers are indented under their base
-        if (c->mode == MODE_DRAW) {
-            d_rect(c->buf, CW, CH, 2, y, 316, rh - 1, li == a->cur ? 0xFBE1ECU : C_PANEL);
-            if (li == a->cur) d_rect(c->buf, CW, CH, 2, y, 3, rh - 1, C_ACCENT);
-            if (ind) d_text(c->buf, CW, CH, 30, y + 6, "~", C_ACC2);
-            layer_thumb(a, c->buf, 30 + ind, y, li);
-            char s[40];
-            snprintf(s, sizeof s, "%d %s", li + 1, l->name);
-            d_text(c->buf, CW, CH, 58 + ind, y + 2, s, l->visible ? C_TEXT : C_DIM);
-            char m[56] = "";
-            int n = 0;
-            if (ind) n = snprintf(m, sizeof m, "CLIPPED");
-            else {
-                n = snprintf(m, sizeof m, "DEPTH %+d", l->depth);
-                if (l->scroll) n += snprintf(m + n, sizeof m - n, " SLIDE %+d", l->scroll);
-                if (l->wave) n += snprintf(m + n, sizeof m - n, " %s", wave_names[l->wave]);
-            }
-            if (l->nemit) snprintf(m + n, sizeof m - n, " FX");
-            d_text(c->buf, CW, CH, 58 + ind, y + 11, m, C_DIM);
-            if (l->opacity < 100) {
-                snprintf(s, sizeof s, "%d%%", l->opacity);
-                d_text(c->buf, CW, CH, 312 - d_text_w(s), y + 2, s, C_DIM);
-            }
+    int n = a->nlayers;
+    int tx = c->tx, ty = c->ty;
+
+    if (a->blend_pick) { blend_picker(c); return; }
+
+    // --- dragging a layer to a new place
+    if (a->ldrag >= 0 && c->mode == MODE_HIT) {
+        if (!c->held) {
+            // drop it where the stylus was last
+            int to = n - 1 - clampi((a->last_ty + PAGE_SHIFT_L - LROW_Y) / LROW_H, 0, n - 1);
+            if (to != a->ldrag) app_toast(a, "Layer moved");
+            layer_move(a, a->ldrag, to);
+            a->ldrag = -1;
+            a->active_widget = -1;
         }
-        if (button(c, 300 + li, 6, y + 1, 20, rh - 3, l->visible ? "@" : "-", false)) {
+        c->consumed = true;
+        return;
+    }
+    if (a->ldrag >= 0 && c->mode == MODE_DRAW) {
+        int fy = a->last_ty + PAGE_SHIFT_L - LROW_H / 2;
+        int target = clampi((fy + LROW_H / 2 - LROW_Y) / LROW_H, 0, n - 1);
+        int k = 0;     // walk the other layers, front first, leaving a gap at the target row
+        for (int row = 0; row < n; row++) {
+            int y = LROW_Y + row * LROW_H;
+            if (row == target) {
+                d_round(c->buf, CW, CH, 2, y, 316, LROW_H - 1, 5, C_PANEL, 256);
+                d_frame(c->buf, CW, CH, 4, y + 1, 312, LROW_H - 3, C_ACCENT);
+                continue;
+            }
+            int li = n - 1 - k;
+            if (li == a->ldrag) { k++; li = n - 1 - k; }
+            k++;
+            if (li >= 0) layer_row(c, li, 2, y, 316, false);
+        }
+        layer_row(c, a->ldrag, 8, clampi(fy, LROW_Y - 4, LROW_Y + (n - 1) * LROW_H + 4), 306, true);
+        d_text(c->buf, CW, CH, 8, 216, "LET GO TO DROP THE LAYER HERE", C_ACCENT);
+        return;
+    }
+
+    // --- the layer list, front layer first
+    for (int row = 0; row < n; row++) {
+        int li = n - 1 - row;
+        Layer *l = &a->layers[li];
+        int y = LROW_Y + row * LROW_H;
+        if (c->mode == MODE_DRAW) { layer_row(c, li, 2, y, 316, false); continue; }
+        if (!c->consumed && c->pressed && inside(tx, ty, 2, y, 24, LROW_H)) {
+            c->consumed = true;
             l->visible = !l->visible;
             canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
-        }
-        if (c->mode == MODE_HIT && !c->consumed && c->pressed && inside(c->tx, c->ty, 28, y, 290, rh)) {
+        } else if (!c->consumed && c->pressed && inside(tx, ty, 26, y, 292, LROW_H)) {
             c->consumed = true;
             a->cur = li;
+            a->active_widget = 700;           // may turn into a drag if held
+            a->ldrag_t0 = a->now_ms;
+            a->ldrag_y0 = ty;
             canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
         }
     }
-    // two rows of layer buttons
-    int y = 192;
-    if (button(c, 330, 2, y, 62, 20, "+ ADD", false)) { if (layer_add(a, false)) app_toast(a, "New layer added"); }
-    if (button(c, 331, 66, y, 62, 20, "COPY", false)) { if (layer_add(a, true)) app_toast(a, "Layer duplicated"); }
-    bool can_clip = a->cur > 0;
+    // hold on a layer (or slide it up/down) to pick it up
+    if (c->mode == MODE_HIT && a->active_widget == 700 && c->held &&
+        (a->now_ms - a->ldrag_t0 > 350 || abs(ty - a->ldrag_y0) > 10)) {
+        a->ldrag = a->cur;
+        c->consumed = true;
+        return;
+    }
+    if (c->mode == MODE_DRAW && n < MAX_LAYERS)
+        d_text(c->buf, CW, CH, 10, LROW_Y + n * LROW_H + 6, "HOLD A LAYER AND DRAG IT TO MOVE IT UP OR DOWN", C_DIM);
+
+    // --- opacity and blend mode for the selected layer
     Layer *cl = &a->layers[a->cur];
-    if (button(c, 332, 130, y, 62, 20, cl->clip ? "~ CLIPPED" : "~ CLIP", cl->clip) && can_clip) {
+    int y = 188;
+    if (slider(c, 340, 2, y, 206, "OPACITY", &cl->opacity, 0, 100, true)) canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
+    char s[32];
+    snprintf(s, sizeof s, "BLEND: %s", cl->blend == B_DIFF ? "DIFF." : blend_names[cl->blend]);
+    if (button(c, 341, 210, y, 108, 20, s, cl->blend != B_NORMAL)) a->blend_pick = true;
+
+    // --- layer buttons
+    y = 212;
+    if (button(c, 330, 2, y, 51, 21, "+ ADD", false)) { if (layer_add(a, false)) app_toast(a, "New layer added"); }
+    if (button(c, 331, 55, y, 51, 21, "COPY", false)) { if (layer_add(a, true)) app_toast(a, "Layer duplicated"); }
+    bool can_clip = a->cur > 0;
+    if (button(c, 332, 108, y, 51, 21, "~ CLIP", cl->clip) && can_clip) {
         cl->clip = !cl->clip;
         canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
         app_toast(a, cl->clip ? "Clipped to the layer below" : "Clip off");
     }
-    if (button_confirm(c, 333, 194, y, 62, 20, "DELETE")) { if (layer_delete(a)) app_toast(a, "Layer deleted"); }
-    if (button_confirm(c, 323, 258, y, 60, 20, "CLEAR")) {
-        layer_clear(a, a->cur);
-        app_toast(a, "Layer cleared");
-    }
-    y += 23;
-    if (button(c, 320, 2, y, 78, 20, "^ FORWARD", false) && a->cur < a->nlayers - 1) {
-        Layer t = a->layers[a->cur]; a->layers[a->cur] = a->layers[a->cur + 1]; a->layers[a->cur + 1] = t;
-        undo_forget(a); fx_reset_all(a);       // history and particles refer to layer slots
-        a->cur++;
-        canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
-    }
-    if (button(c, 321, 82, y, 78, 20, "~ BACK", false) && a->cur > 0) {
-        Layer t = a->layers[a->cur]; a->layers[a->cur] = a->layers[a->cur - 1]; a->layers[a->cur - 1] = t;
-        undo_forget(a); fx_reset_all(a);
-        a->cur--;
-        if (a->cur == 0) a->layers[0].clip = false;
-        canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
-    }
-    if (button(c, 322, 162, y, 78, 20, "MIRROR", false)) {
-        Layer *l = &a->layers[a->cur];
+    if (button(c, 322, 161, y, 51, 21, "MIRROR", false)) {
         undo_push(a, a->cur);
         for (int yy = 0; yy < CH; yy++) {
-            uint32_t *r = l->px + yy * CW;
+            uint32_t *r = cl->px + yy * CW;
             for (int x = 0; x < CW / 2; x++) { uint32_t t = r[x]; r[x] = r[CW - 1 - x]; r[CW - 1 - x] = t; }
         }
-        for (int k = 0; k < l->nemit; k++) l->emit[k].x = (int16_t)(CW - 1 - l->emit[k].x);
+        for (int k = 0; k < cl->nemit; k++) cl->emit[k].x = (int16_t)(CW - 1 - cl->emit[k].x);
         canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
     }
-    if (c->mode == MODE_DRAW) d_text(c->buf, CW, CH, 246, y + 7, "@=SHOW", C_DIM);
+    if (button_confirm(c, 323, 214, y, 51, 21, "CLEAR")) { layer_clear(a, a->cur); app_toast(a, "Layer cleared"); }
+    if (button_confirm(c, 333, 267, y, 51, 21, "DELETE")) { if (layer_delete(a)) app_toast(a, "Layer deleted"); }
 }
 
 static void tab_motion(Ctx *c)
@@ -467,19 +576,20 @@ static void help_panel(Ctx *c)
         if (!c->consumed && c->pressed) { c->consumed = true; a->show_help = false; }
         return;
     }
-    char h[9][56];
+    char h[10][56];
     snprintf(h[0], sizeof h[0], "%s  TAP: MENU  /  HOLD: PEEK AT MENU", k.n_menu);
     snprintf(h[1], sizeof h[1], "%s  UNDO   (REDO IS IN THE MENU BAR)", k.n_undo);
     snprintf(h[2], sizeof h[2], "CIRCLE PAD < >   CHANGE LAYER");
     snprintf(h[3], sizeof h[3], "CIRCLE PAD ^ ~   ZOOM IN / OUT");
     snprintf(h[4], sizeof h[4], "HOLD %s + DRAG     HAND: MOVE AROUND", k.n_pan);
     snprintf(h[5], sizeof h[5], "HOLD %s%s + TOUCH  PICK A COLOUR", k.n_pick, a->lefty ? "" : " (OR Y)");
-    snprintf(h[6], sizeof h[6], "%s   CHANGE BRUSH", k.n_tools);
-    snprintf(h[7], sizeof h[7], "SELECT  MOTION ON / OFF");
-    snprintf(h[8], sizeof h[8], "START   SAVE AND QUIT");
-    d_rect(c->buf, CW, CH, 4, 24, 312, 212, C_PANEL);
+    snprintf(h[6], sizeof h[6], "%s   BRUSH SIZE BIGGER / SMALLER", k.n_size);
+    snprintf(h[7], sizeof h[7], "ZL / ZR   CHANGE BRUSH");
+    snprintf(h[8], sizeof h[8], "SELECT  MOTION ON / OFF");
+    snprintf(h[9], sizeof h[9], "START   SAVE AND QUIT");
+    d_round(c->buf, CW, CH, 4, 24, 312, 211, 8, C_PANEL, 256);
     d_text(c->buf, CW, CH, 12, 32, a->lefty ? "CONTROLS (LEFT-HANDED)" : "CONTROLS", C_ACCENT);
-    for (int i = 0; i < 9; i++) d_text(c->buf, CW, CH, 12, 50 + i * 18, h[i], i & 1 ? C_DIM : C_TEXT);
+    for (int i = 0; i < 10; i++) d_text(c->buf, CW, CH, 12, 48 + i * 17, h[i], i & 1 ? C_DIM : C_TEXT);
     d_text(c->buf, CW, CH, 196, 222, "TAP TO CLOSE", C_DIM);
     d_text(c->buf, CW, CH, 12, 222, "V" APP_VERSION, C_DIM);
 }
@@ -556,12 +666,17 @@ static void tab_gallery(Ctx *c)
         canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
     }
     y += 28;
-    if (button(c, 524, 4, y, 154, 24, a->lefty ? "LEFT-HANDED: ON" : "LEFT-HANDED: OFF", a->lefty)) {
+    if (button(c, 524, 4, y, 102, 24, a->lefty ? "LEFT-HAND: ON" : "LEFT-HAND: OFF", a->lefty)) {
         a->lefty = !a->lefty;
         settings_save(a);
         app_toast(a, a->lefty ? "Left-handed controls" : "Right-handed controls");
     }
-    if (button(c, 525, 162, y, 154, 24, "CONTROLS", false)) a->show_help = true;
+    if (button(c, 526, 109, y, 102, 24, a->dark ? "THEME: DARK" : "THEME: LIGHT", false)) {
+        a->dark = !a->dark;
+        theme_set(a);
+        settings_save(a);
+    }
+    if (button(c, 525, 214, y, 102, 24, "CONTROLS", false)) a->show_help = true;
 }
 
 static uint32_t page_tmp[CW * CH];
@@ -601,7 +716,7 @@ static void layout(Ctx *c)
     static const char *tabs[TAB_COUNT] = {"PAINT", "LAYERS", "MOTION", "EFFECTS", "GALLERY"};
     if (c->mode == MODE_DRAW) d_round(c->buf, CW, CH, 0, 217, CW, 23, 6, C_BG, 250);
     for (int t = 0; t < TAB_COUNT; t++)
-        if (button(c, 10 + t, 24 + t * 55, 219, 53, 19, tabs[t], a->tab == t)) { a->tab = t; a->show_help = false; }
+        if (button(c, 10 + t, 24 + t * 55, 219, 53, 19, tabs[t], a->tab == t)) { a->tab = t; a->show_help = false; a->blend_pick = false; a->ldrag = -1; }
     if (button(c, 9, 2, 219, 20, 19, "<", false)) { a->menu = false; a->menu_by_press = false; canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1); }
     if (button(c, 18, 300, 219, 18, 19, "?", a->show_help)) { a->tab = TAB_GALLERY; a->show_help = !a->show_help; }
 }
@@ -630,6 +745,16 @@ static void zoom_set(App *a, float z)
     view_clamp(a);
 }
 
+// the size setting of the current brush, or NULL if it has none
+static int *size_ref(App *a, int *lo, int *hi)
+{
+    *lo = 1;
+    if (a->tool == T_FX) { *hi = 10; return &a->bs.fx_size; }
+    if (a->tool == T_FILL || a->tool == T_GRAD) return NULL;
+    *hi = 40;
+    return &a->bs.size[a->tool];
+}
+
 static void zoom_step(App *a, int dir)
 {
     int i = 0;
@@ -646,6 +771,21 @@ void ui_draw_canvas_overlay(App *a, uint32_t *out)
 {
     char s[48];
     KeyMap k = keymap(a);
+    theme_set(a);
+    // brush size preview after D-pad up/down
+    if (a->now_ms < a->size_flash_until) {
+        int lo, hi, *v = size_ref(a, &lo, &hi);
+        if (v) {
+            int sz = a->tool == T_FX ? *v * 4 : *v;
+            int r = (int)(sz * a->zoom * 0.5f + 0.5f); if (r < 1) r = 1; if (r > 100) r = 100;
+            d_circle(out, CW, CH, CW / 2, CH / 2, r + 1, 0xFFFFFF, false);
+            d_circle(out, CW, CH, CW / 2, CH / 2, r, 0x333333, false);
+            snprintf(s, sizeof s, "SIZE %d", *v);
+            int w = d_text_w(s) + 16, by = CH / 2 + r + 8; if (by > CH - 20) by = CH - 20;
+            d_round(out, CW, CH, (CW - w) / 2, by, w, 17, 8, 0xFFFFFF, 235);
+            d_text(out, CW, CH, (CW - w) / 2 + 8, by + 5, s, 0x3E3A4A);
+        }
+    }
     // zoom badge, like Colors' "100%"
     if (a->now_ms < a->zoom_flash_until) {
         snprintf(s, sizeof s, "%d%%", (int)lroundf(a->zoom_target * 100));
@@ -707,6 +847,8 @@ static void menu_set(App *a, bool on)
     a->menu = on;
     a->active_widget = -1;
     a->zgrab = 0;
+    a->ldrag = -1;
+    a->blend_pick = false;
     canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
 }
 
@@ -750,11 +892,20 @@ void ui_update(App *a, const Input *in)
         }
         if (in->repeat & K_PUP) zoom_step(a, +1);
         if (in->repeat & K_PDOWN) zoom_step(a, -1);
-        // change brush: D-pad up/down (menu closed), or ZL/ZR
-        uint32_t tp = K_ZL | (a->menu ? 0 : k.tprev), tn = K_ZR | (a->menu ? 0 : k.tnext);
-        if (in->repeat & tp) a->tool = (a->tool + T_COUNT - 1) % T_COUNT;
-        if (in->repeat & tn) a->tool = (a->tool + 1) % T_COUNT;
-        if (in->repeat & (tp | tn)) app_toast(a, tool_names[a->tool]);
+        // change brush: ZL / ZR
+        if (in->repeat & K_ZL) a->tool = (a->tool + T_COUNT - 1) % T_COUNT;
+        if (in->repeat & K_ZR) a->tool = (a->tool + 1) % T_COUNT;
+        if (in->repeat & (K_ZL | K_ZR)) app_toast(a, tool_names[a->tool]);
+        // brush size: D-pad up / down
+        int ds = (in->repeat & k.sbig) ? 1 : (in->repeat & k.ssmall) ? -1 : 0;
+        if (ds) {
+            int lo, hi, *v = size_ref(a, &lo, &hi);
+            if (v) {
+                int step = *v >= 20 ? 2 : 1;
+                *v = clampi(*v + ds * step, lo, hi);
+                a->size_flash_until = a->now_ms + 900;
+            } else app_toast(a, "This brush has no size");
+        }
     }
     // zoom glides toward its target, keeping the middle of the view still
     if (fabsf(a->zoom - a->zoom_target) > 0.001f) {
@@ -815,6 +966,7 @@ void ui_update(App *a, const Input *in)
 
 void ui_draw(App *a, uint32_t *out)
 {
+    theme_set(a);
     Ctx c = {a, out, MODE_DRAW, 0, 0, false, false, false};
     layout(&c);
 }
@@ -823,6 +975,7 @@ void ui_draw(App *a, uint32_t *out)
 
 void ui_draw_top_hud(App *a, uint32_t *out)
 {
+    theme_set(a);
     // layer stack on the left: front at the top
     for (int i = 0; i < a->nlayers; i++) {
         Layer *l = &a->layers[i];

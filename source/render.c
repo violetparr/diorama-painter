@@ -79,6 +79,7 @@ void app_render_top(App *a, uint32_t *out, int eye, float slider)
         int mi = bi >= 0 ? bi : li;              // layer whose depth/motion we use
         Layer *m = &a->layers[mi];
         uint32_t op = (uint32_t)(l->opacity * 256 / 100);
+        int bm = l->blend;
         // stereo: + depth = behind the screen. Left eye image moves left, right eye right.
         int eyeofs = (int)lroundf(m->depth * slider * 0.6f * (float)eye);
         bool wrap = m->scroll != 0;
@@ -108,7 +109,7 @@ void app_render_top(App *a, uint32_t *out, int eye, float slider)
                 if (!(s >> 24)) continue;
                 if (bsrc) { uint32_t ba = bsrc[sx] >> 24; if (!ba) continue; s = px_scale(s, ba + (ba >> 7)); }
                 if (op < 256) s = px_scale(s, op);
-                dst[x] = px_over(dst[x], s);
+                dst[x] = bm ? px_blend(dst[x], s, bm) : px_over(dst[x], s);
             }
         }
         // animated effect-pen particles live on this layer
@@ -130,6 +131,7 @@ void render_flat(App *a, uint32_t *out, int x0, int y0, int x1, int y1)
         if (bi >= 0 && !a->layers[bi].visible) continue;
         uint32_t op = (uint32_t)(l->opacity * 256 / 100);
         if (op == 0) op = 40;           // keep hidden-by-opacity layers faintly paintable
+        int bm = l->blend;
         // layers above the current one are shown faded so you can see what you paint
         if (li > a->cur) op = op * 3 / 5;
         int ya = y0 > l->ymin ? y0 : l->ymin;
@@ -143,7 +145,7 @@ void render_flat(App *a, uint32_t *out, int x0, int y0, int x1, int y1)
                 if (!(s >> 24)) continue;
                 if (bsrc) { uint32_t ba = bsrc[x] >> 24; if (!ba) continue; s = px_scale(s, ba + (ba >> 7)); }
                 if (op < 256) s = px_scale(s, op);
-                dst[x] = px_over(dst[x], s);
+                dst[x] = bm ? px_blend(dst[x], s, bm) : px_over(dst[x], s);
             }
         }
     }

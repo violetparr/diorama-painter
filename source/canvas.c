@@ -84,7 +84,7 @@ uint32_t composite_pixel(App *a, int x, int y)
             s = px_scale(s, ba + (ba >> 7));
         }
         if (l->opacity < 100) s = px_scale(s, l->opacity * 256 / 100);
-        if (s >> 24) c = px_over(c, s);
+        if (s >> 24) c = px_blend(c, s, l->blend);
     }
     return c;
 }

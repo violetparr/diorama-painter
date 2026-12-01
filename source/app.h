@@ -8,7 +8,7 @@
 #include <stdbool.h>
 
 #define APP_TITLE   "Diorama Painter"
-#define APP_VERSION "1.3.1"
+#define APP_VERSION "1.4.0"
 
 #define CW 320          // canvas width  (matches bottom screen, 1:1 with touch)
 #define CH 240          // canvas height
@@ -86,11 +86,16 @@ typedef struct {
     int wave_size;      // 1..20     (wibble wavelength)
     int ymin, ymax;     // rows that contain paint (ymin > ymax => empty)
     bool clip;          // clipped to the shape of the layer below (moves with it too)
+    int blend;          // B_* layer blend mode
     int nemit;
     struct Emitter { int16_t x, y; uint8_t type, size, amount; uint32_t color; } emit[MAX_EMIT];
 } Layer;
 
 typedef struct Emitter Emitter;
+
+// layer blend modes
+enum { B_NORMAL, B_MULTIPLY, B_SCREEN, B_ADD, B_DARKEN, B_LIGHTEN, B_OVERLAY, B_DIFF, B_COUNT };
+extern const char *blend_names[B_COUNT];
 
 typedef struct {
     float x, y, vx, vy, age, life, phase;
@@ -177,6 +182,13 @@ typedef struct App {
 
     // Colors!-style visual cues
     double layer_flash_until;   // show layer squares after switching
+    double size_flash_until;    // show the brush size preview after D-pad up/down
+    bool dark;                  // dark menu theme
+    bool blend_pick;            // blend-mode chooser open
+    int ldrag;                  // layer being dragged in the layer list (-1 = none)
+    int ldrag_from_row;         // row it was picked up from
+    double ldrag_t0;            // when the stylus went down on a layer row
+    int ldrag_y0;               // where it went down
     double zoom_flash_until;    // show zoom % badge
     int last_tx, last_ty;       // stylus position
     uint32_t pick_prev;         // colour before the picker started
@@ -294,6 +306,37 @@ static inline uint32_t px_scale(uint32_t s, uint32_t k)
     uint32_t rb = (((s & 0xFF00FF) * k) >> 8) & 0xFF00FF;
     uint32_t ag = (((s >> 8) & 0xFF00FF) * k) & 0xFF00FF00;
     return rb | ag;
+}
+
+static inline uint32_t div255(uint32_t x) { x += 128; return (x + (x >> 8)) >> 8; }
+
+// blend a premultiplied pixel s onto opaque d with a layer blend mode
+static inline uint32_t px_blend(uint32_t d, uint32_t s, int mode)
+{
+    if (mode == B_NORMAL) return px_over(d, s);
+    uint32_t a = s >> 24, out = 0;
+    if (!a) return d;
+    for (int sh = 0; sh <= 16; sh += 8) {
+        int dc = (int)((d >> sh) & 255), sc = (int)((s >> sh) & 255);
+        int keep = (int)div255((uint32_t)(dc * (255 - (int)a)));   // the part of d not covered
+        int da = (int)div255((uint32_t)(dc * (int)a));
+        int r;
+        switch (mode) {
+        case B_MULTIPLY: r = keep + (int)div255((uint32_t)(dc * sc)); break;
+        case B_SCREEN:   r = dc + sc - (int)div255((uint32_t)(dc * sc)); break;
+        case B_ADD:      r = dc + sc; break;
+        case B_DARKEN:   r = keep + (da < sc ? da : sc); break;
+        case B_LIGHTEN:  r = keep + (da > sc ? da : sc); break;
+        case B_DIFF:     r = keep + (da > sc ? da - sc : sc - da); break;
+        default: {       // overlay
+            int cs = sc * 255 / (int)a; if (cs > 255) cs = 255;
+            int b = dc < 128 ? 2 * dc * cs / 255 : 255 - 2 * (255 - dc) * (255 - cs) / 255;
+            r = keep + (int)div255((uint32_t)(b * (int)a));
+        }
+        }
+        out |= (uint32_t)(r < 0 ? 0 : r > 255 ? 255 : r) << sh;
+    }
+    return out;
 }
 
 // premultiplied over premultiplied (both may be translucent)

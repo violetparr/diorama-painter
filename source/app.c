@@ -46,6 +46,8 @@ void app_toast(App *a, const char *msg)
 }
 
 // a fresh layer with default settings (pixels untouched)
+const char *blend_names[B_COUNT] = {"NORMAL", "MULTIPLY", "SCREEN", "ADD", "DARKEN", "LIGHTEN", "OVERLAY", "DIFFERENCE"};
+
 void layer_defaults(Layer *l, const char *name, int depth)
 {
     snprintf(l->name, sizeof l->name, "%s", name);
@@ -59,6 +61,7 @@ void layer_defaults(Layer *l, const char *name, int depth)
     l->wave_size = 6;
     l->ymin = CH; l->ymax = -1;
     l->clip = false;
+    l->blend = B_NORMAL;
     l->nemit = 0;
 }
 
@@ -111,6 +114,7 @@ bool app_init(App *a, const char *base_path)
     a->zoom = 1.0f;
     a->zoom_target = 1.0f;
     a->gal_sel = 1;
+    a->ldrag = -1;
     a->dx0 = 0; a->dy0 = 0; a->dx1 = CW - 1; a->dy1 = CH - 1;
 
     settings_load(a);
@@ -184,9 +188,10 @@ void app_render_bottom(App *a, uint32_t *out)
     else ui_draw_canvas_overlay(a, out);
     if (a->now_ms < a->toast_until && a->toast[0]) {
         int w = d_text_w(a->toast) + 16;
-        int x = (CW - w) / 2, y = CH - 26;
-        d_rect(out, CW, CH, x, y, w, 20, 0x23212D);
-        d_frame(out, CW, CH, x, y, w, 20, 0xF2A65A);
-        d_text(out, CW, CH, x + 8, y + 7, a->toast, 0xEDE9F5);
+        // a soft pill; at the top edge while the menu is open so it never hides buttons
+        int x = (CW - w) / 2, y = a->menu ? 3 : CH - 26;
+        d_round(out, CW, CH, x, y + 1, w, 19, 9, 0x1F1D26, 120);
+        d_round(out, CW, CH, x, y, w, 19, 9, 0x3E3A4A, 235);
+        d_text(out, CW, CH, x + 8, y + 6, a->toast, 0xF4F1F8);
     }
 }
