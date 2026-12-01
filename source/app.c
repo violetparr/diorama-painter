@@ -115,6 +115,10 @@ bool app_init(App *a, const char *base_path)
 
     settings_load(a);
     if (slot_exists(a, 0)) load_drawing(a, 0);   // carry on where you left off
+    // open on the gallery, like Colors! 3D; L or the back arrow carries on drawing
+    a->menu = true;
+    a->tab = TAB_GALLERY;
+    app_toast(a, "Press L or tap < to keep drawing");
     render_prepare(a);
     return true;
 }

@@ -8,7 +8,7 @@
 #include <stdbool.h>
 
 #define APP_TITLE   "Diorama Painter"
-#define APP_VERSION "1.3.0"
+#define APP_VERSION "1.3.1"
 
 #define CW 320          // canvas width  (matches bottom screen, 1:1 with touch)
 #define CH 240          // canvas height
