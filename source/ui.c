@@ -482,11 +482,11 @@ static void tab_file(Ctx *c)
         "TOUCH          DRAW",
         "Y + TOUCH      PICK COLOUR",
         "L / R          UNDO / REDO",
-        "C-STICK UP/DN  CHANGE LAYER",
-        "C-STICK L/R    BRUSH SIZE",
-        "D-PAD UP       ZOOM (DRAG TO MOVE)",
+        "D-PAD UP/DOWN  CHANGE LAYER",
+        "D-PAD RIGHT    ZOOM (DRAG TO MOVE)",
         "D-PAD LEFT / X MENU",
-        "CIRCLE PAD     MOVE WHEN ZOOMED",
+        "CIRCLE PAD L/R BRUSH SIZE",
+        "  (ZOOMED IN:  MOVE AROUND)",
         "A PLAY/PAUSE   START SAVE + QUIT",
     };
     for (int i = 0; i < 9; i++) label(c, 8, 141 + i * 10, help[i], i & 1 ? C_DIM : 0xC9C4D6U);
@@ -550,7 +550,7 @@ void ui_draw_canvas_overlay(App *a, uint32_t *out)
     }
     // hint bar
     d_blend_rect(out, CW, CH, 0, 0, ZS_X - 4, 13, C_BG, 190);
-    d_text(out, CW, CH, 4, 3, "ZOOM: DRAG TO MOVE  -  UP: PAINT", C_ACCENT);
+    d_text(out, CW, CH, 4, 3, "ZOOM: DRAG TO MOVE  -  RIGHT: PAINT", C_ACCENT);
     // slider panel
     d_blend_rect(out, CW, CH, ZS_X, 14, ZS_W, 212, C_BG, 200);
     d_text(out, CW, CH, ZS_X + 7, 20, "8X", C_DIM);
@@ -592,12 +592,12 @@ void ui_update(App *a, const Input *in)
     }
     if ((in->down & K_B) && a->menu) { a->menu = false; canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1); }
     else if ((in->down & K_B) && a->zoom_mode) a->zoom_mode = false;
-    // zoom mode: D-pad up
-    if ((in->down & K_UP) && !a->menu) {
+    // zoom mode: D-pad right
+    if ((in->down & K_RIGHT) && !a->menu) {
         if (a->stroking) stroke_end(a);
         a->zoom_mode = !a->zoom_mode;
         a->zgrab = 0;
-        app_toast(a, a->zoom_mode ? "Zoom: drag to move, UP to paint" : "Painting");
+        app_toast(a, a->zoom_mode ? "Zoom: drag to move, RIGHT to paint" : "Painting");
     }
     if (in->down & K_L) undo_do(a);
     if (in->down & K_R) redo_do(a);
@@ -607,11 +607,11 @@ void ui_update(App *a, const Input *in)
         canvas_mark_dirty(a, 0, 0, CW - 1, CH - 1);
         app_toast(a, a->solo ? "Solo layer" : "All layers");
     }
-    // C-stick: up/down = layer, left/right = brush size
+    // D-pad up/down (or C-stick) = layer
     if (!a->stroking) {
         int dl = 0;
-        if (in->repeat & K_CUP) dl = 1;
-        if (in->repeat & K_CDOWN) dl = -1;
+        if (in->repeat & (K_UP | K_CUP)) dl = 1;
+        if (in->repeat & (K_DOWN | K_CDOWN)) dl = -1;
         if (dl) {
             a->cur = clampi(a->cur + dl, 0, a->nlayers - 1);
             char s[32]; snprintf(s, sizeof s, "Layer %d", a->cur + 1); app_toast(a, s);
@@ -621,10 +621,12 @@ void ui_update(App *a, const Input *in)
         if (in->down & K_ZR) a->tool = (a->tool + 1) % T_COUNT;
         if (in->down & (K_ZL | K_ZR)) app_toast(a, tool_names[a->tool]);
     }
-    if (in->repeat & (K_CLEFT | K_CRIGHT)) {
+    // brush size: Circle Pad left/right (when not zoomed in) or C-stick left/right
+    uint32_t szkeys = K_CLEFT | K_CRIGHT | (a->zoom > 1.001f ? 0 : (K_PLEFT | K_PRIGHT));
+    if (in->repeat & szkeys) {
         int *sz = &a->bs.size[a->tool];
         int step = *sz >= 10 ? 2 : 1;
-        *sz = clampi(*sz + ((in->repeat & K_CRIGHT) ? step : -step), 1, 40);
+        *sz = clampi(*sz + ((in->repeat & (K_CRIGHT | K_PRIGHT) & szkeys) ? step : -step), 1, 40);
         char s[32]; snprintf(s, sizeof s, "Size %d", *sz); app_toast(a, s);
     }
     // circle pad: move around when zoomed in

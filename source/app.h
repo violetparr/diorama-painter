@@ -32,6 +32,7 @@ enum {
     K_LEFT = 1 << 8, K_RIGHT = 1 << 9, K_START = 1 << 10, K_SELECT = 1 << 11,
     K_ZL = 1 << 12, K_ZR = 1 << 13,
     K_CUP = 1 << 14, K_CDOWN = 1 << 15, K_CLEFT = 1 << 16, K_CRIGHT = 1 << 17,   // C-stick (New 3DS)
+    K_PLEFT = 1 << 18, K_PRIGHT = 1 << 19,                                     // Circle Pad pushed left/right
 };
 
 typedef struct {

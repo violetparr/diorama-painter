@@ -49,6 +49,8 @@ static uint32_t map_keys(u32 k)
     if (k & KEY_CSTICK_DOWN) r |= K_CDOWN;
     if (k & KEY_CSTICK_LEFT) r |= K_CLEFT;
     if (k & KEY_CSTICK_RIGHT) r |= K_CRIGHT;
+    if (k & KEY_CPAD_LEFT) r |= K_PLEFT;
+    if (k & KEY_CPAD_RIGHT) r |= K_PRIGHT;
     return r;
 }
 
